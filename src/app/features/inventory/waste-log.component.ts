@@ -37,7 +37,7 @@ import { NotificationService } from '../../core/notifications/notification.servi
           <select formControlName="productId">
             <option value="">— select —</option>
             @for (p of products(); track p.id) {
-              <option [value]="p.id">{{ p.sku }} — {{ p.name }}</option>
+              <option [value]="p.id">{{ p.sku ? p.sku + ' — ' : '' }}{{ p.name }}</option>
             }
           </select>
         </div>

@@ -172,7 +172,7 @@ const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
                     <button type="button" class="btn btn-sm btn-danger"
                             (click)="removeProduct(p.id)" title="Remove">×</button>
                   </td>
-                  <td class="mono">{{ p.sku }}</td>
+                  <td class="mono">{{ p.sku || '—' }}</td>
                   <td>{{ p.name }}</td>
                   <td style="text-align:right;" class="mono">
                     {{ p.costPriceAmount != null ? (p.costPriceAmount | number:'1.2-2') : '—' }}
@@ -203,7 +203,7 @@ const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
                     <td>
                       <button type="button" class="btn btn-sm" (click)="addProduct(p.id)">+</button>
                     </td>
-                    <td class="mono">{{ p.sku }}</td>
+                    <td class="mono">{{ p.sku || '—' }}</td>
                     <td>{{ p.name }}</td>
                     <td style="text-align:right;" class="mono">{{ p.basePriceAmount | number:'1.2-2' }}</td>
                   </tr>
@@ -297,7 +297,7 @@ export class MixMatchEditComponent {
       .filter(p => !selected.has(p.id))
       .filter(p => !this.filterCategoryId || p.categoryId === this.filterCategoryId)
       .filter(p => !this.filterBrandId || p.brandId === this.filterBrandId)
-      .filter(p => !term || p.name.toLowerCase().includes(term) || p.sku.toLowerCase().includes(term))
+      .filter(p => !term || p.name.toLowerCase().includes(term) || (p.sku?.toLowerCase().includes(term) ?? false))
       .slice(0, 100);
   });
 

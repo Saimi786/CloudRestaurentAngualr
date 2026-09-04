@@ -30,7 +30,7 @@ const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
           <select formControlName="productId">
             <option value="">— select —</option>
             @for (p of products(); track p.id) {
-              <option [value]="p.id">{{ p.sku }} — {{ p.name }}</option>
+              <option [value]="p.id">{{ p.sku ? p.sku + ' — ' : '' }}{{ p.name }}</option>
             }
           </select>
           @if (isEdit()) { <small class="muted">Product can't be changed after creation.</small> }

@@ -1,4 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { map } from 'rxjs';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { BranchesApi } from '../../core/api/branches.api';
@@ -42,7 +44,7 @@ import { NotificationService } from '../../core/notifications/notification.servi
           <select formControlName="productId" (change)="onProductChange()">
             <option value="">— select —</option>
             @for (p of trackedProducts(); track p.id) {
-              <option [value]="p.id">{{ p.sku }} — {{ p.name }}</option>
+              <option [value]="p.id">{{ p.sku ? p.sku + ' — ' : '' }}{{ p.name }}</option>
             }
           </select>
           @if (invalid('productId')) { <div class="field-error">{{ errorOf('productId') }}</div> }
@@ -135,8 +137,15 @@ export class RecordMovementComponent {
     notes: ['']
   });
 
+  // The form is not a signal, so a computed() reading a control directly would evaluate
+  // once and freeze — which left the Unit dropdown permanently empty. Depend on the
+  // form's value stream instead.
+  private readonly formValue = toSignal(
+    this.form.valueChanges.pipe(map(() => this.form.getRawValue())),
+    { initialValue: this.form.getRawValue() });
+
   protected readonly selectedProduct = computed(() => {
-    const id = this.form.controls.productId.value;
+    const id = this.formValue().productId;
     return this.trackedProducts().find(p => p.id === id) ?? null;
   });
 

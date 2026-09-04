@@ -36,7 +36,7 @@ import { NotificationService } from '../../../core/notifications/notification.se
         } @else {
           @for (p of filtered(); track p.id) {
             <tr [class.unavailable]="!p.isAvailable">
-              <td class="mono">{{ p.sku }}</td>
+              <td class="mono">{{ p.sku || '—' }}</td>
               <td>{{ p.name }}</td>
               <td style="text-align:center;">
                 <label class="toggle">
@@ -69,7 +69,7 @@ export class EightySixListComponent {
     const term = this.search.trim().toLowerCase();
     if (!term) return this.rows();
     return this.rows().filter(p =>
-      p.name.toLowerCase().includes(term) || p.sku.toLowerCase().includes(term));
+      p.name.toLowerCase().includes(term) || (p.sku?.toLowerCase().includes(term) ?? false));
   });
 
   constructor() { this.reload(); }

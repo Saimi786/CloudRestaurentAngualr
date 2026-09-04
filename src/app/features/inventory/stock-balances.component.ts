@@ -1,12 +1,13 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { BranchesApi } from '../../core/api/branches.api';
 import { StockApi } from '../../core/api/stock.api';
 import { AuthService } from '../../core/auth/auth.service';
 import { userMessage } from '../../core/errors/problem-details.helper';
 import { BranchDto, StockBalanceDto } from '../../core/models';
+import { ActiveLocationService } from '../../core/active-location/active-location.service';
 import { NotificationService } from '../../core/notifications/notification.service';
 
 @Component({
@@ -34,6 +35,13 @@ import { NotificationService } from '../../core/notifications/notification.servi
       </div>
     </div>
 
+    @if (productName(); as name) {
+      <div class="filter-chip">
+        Showing <strong>{{ name }}</strong> only
+        <a [routerLink]="[]" [queryParams]="{}">clear</a>
+      </div>
+    }
+
     <table class="data-table">
       <thead>
         <tr>
@@ -53,7 +61,15 @@ import { NotificationService } from '../../core/notifications/notification.servi
           @for (b of rows(); track b.id) {
             <tr>
               <td>{{ b.branchName }}</td>
-              <td class="mono">{{ b.productSku }}</td>
+              <td class="mono">
+                @if (b.productSku) {
+                  {{ b.productSku }}
+                } @else if (b.productBarcode) {
+                  <span class="code-alt" title="Primary barcode — this product has no SKU">{{ b.productBarcode }}</span>
+                } @else {
+                  —
+                }
+              </td>
               <td>{{ b.productName }}</td>
               <td class="mono" style="text-align:right;" [class.negative]="b.quantity < 0">
                 {{ b.quantity | number:'1.0-3' }} {{ b.productUnitCode }}
@@ -66,8 +82,17 @@ import { NotificationService } from '../../core/notifications/notification.servi
     </table>
   `,
   styles: [`
+    .filter-chip {
+      display: inline-flex; align-items: center; gap: 0.5rem;
+      margin-bottom: 0.75rem; padding: 0.35rem 0.75rem;
+      border-radius: var(--radius-pill);
+      background: var(--c-primary-soft); color: var(--c-primary-active);
+      font-size: 0.82rem;
+    }
     .mono { font-family: ui-monospace, monospace; font-size: 0.85rem; }
     .negative { color: #b91c1c; font-weight: 600; }
+    /* SKU is optional, so the barcode stands in — shown dimmer to signal it isn't a SKU. */
+    .code-alt { color: var(--c-text-muted); }
     select, .search {
       padding: 0.4rem 0.6rem;
       border: 1px solid #d1d5db;
@@ -82,16 +107,32 @@ export class StockBalancesComponent {
   private readonly api = inject(StockApi);
   private readonly branchesApi = inject(BranchesApi);
   private readonly notify = inject(NotificationService);
+  private readonly route = inject(ActivatedRoute);
+  /** Set when arriving from a product's Actions menu. */
+  protected readonly productId = signal<string | null>(null);
+  protected readonly productName = signal<string | null>(null);
+  /** The outlet chosen in the top bar; the list opens on it rather than on everything. */
+  private readonly location = inject(ActiveLocationService);
   protected readonly auth = inject(AuthService);
 
   protected readonly rows = signal<StockBalanceDto[]>([]);
   protected readonly branches = signal<BranchDto[]>([]);
   protected readonly loading = signal(true);
-  protected branchFilter = '';
+  // Defaults to the location you're working in. Showing every branch's rows mixed
+  // together was accurate but unreadable, and rarely what anyone wanted.
+  protected branchFilter = this.location.currentId() ?? '';
   protected search = '';
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
+    // Deep-linked from Products → Actions.
+    this.route.queryParamMap.subscribe(q => {
+      this.productId.set(q.get('productId'));
+      // Carried in the link so the chip can name it even when there are no rows.
+      this.productName.set(q.get('productId') ? (q.get('name') ?? 'this product') : null);
+      this.reload();
+    });
+
     this.branchesApi.list().subscribe(list => this.branches.set(list));
     this.reload();
   }
@@ -105,9 +146,16 @@ export class StockBalancesComponent {
     this.loading.set(true);
     this.api.balances({
       branchId: this.branchFilter || undefined,
+      productId: this.productId() ?? undefined,
       search: this.search || undefined
     }).subscribe({
-      next: list => { this.rows.set(list); this.loading.set(false); },
+      next: list => {
+        this.rows.set(list);
+        if (this.productId() && !this.productName()) {
+          this.productName.set(list[0]?.productName ?? 'this product');
+        }
+        this.loading.set(false);
+      },
       error: err => { this.loading.set(false); this.notify.error(userMessage(err)); }
     });
   }
