@@ -1532,7 +1532,8 @@ export enum StockMovementType {
   Sale = 3,
   TransferIn = 4,
   TransferOut = 5,
-  SaleReturn = 6
+  SaleReturn = 6,
+  PurchaseReturn = 7
 }
 
 export interface StockBalanceDto {
@@ -1739,8 +1740,77 @@ export interface ProductStockHistoryDto {
   totalSold: number;
   totalWasted: number;
   totalTransferredOut: number;
+  totalPurchaseReturned: number;
   totalAdjustedOut: number;
   /** Live balance, not a sum of the rows. */
   currentStock: number;
   rows: StockHistoryRowDto[];
+}
+
+// ---------------------------------------------------------------- purchase returns
+
+export interface PurchaseReturnLineDto {
+  id: string;
+  productId: string;
+  productName: string;
+  productSku: string | null;
+  unitId: string;
+  unitCode: string;
+  quantity: number;
+  quantityInProductUnit: number;
+  unitCost: number;
+  lineTotal: number;
+}
+
+export interface PurchaseReturnDto {
+  id: string;
+  number: string;
+  branchId: string;
+  branchName: string;
+  supplierId: string;
+  supplierName: string;
+  purchaseOrderId: string | null;
+  returnedOn: string;
+  currency: string;
+  reference: string | null;
+  reason: string | null;
+  totalAmount: number;
+  /** Value absorbed by the supplier's open bills. */
+  allocatedAmount: number;
+  /** Credit the supplier still owes that no open bill could absorb. */
+  unallocatedAmount: number;
+  lines: PurchaseReturnLineDto[];
+}
+
+export interface PurchaseReturnListItemDto {
+  id: string;
+  number: string;
+  branchId: string;
+  branchName: string;
+  supplierId: string;
+  supplierName: string;
+  returnedOn: string;
+  currency: string;
+  reference: string | null;
+  reason: string | null;
+  totalAmount: number;
+  unallocatedAmount: number;
+  lineCount: number;
+}
+
+export interface PurchaseReturnLineInput {
+  productId: string;
+  unitId: string;
+  quantity: number;
+  unitCost: number;
+}
+
+export interface RecordPurchaseReturnRequest {
+  branchId: string;
+  supplierId: string;
+  purchaseOrderId: string | null;
+  returnedOn: string | null;
+  reference: string | null;
+  reason: string | null;
+  lines: PurchaseReturnLineInput[];
 }

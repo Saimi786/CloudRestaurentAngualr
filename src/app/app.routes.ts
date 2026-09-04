@@ -338,6 +338,12 @@ export const routes: Routes = [
           import('./features/purchase-orders/purchase-order-edit.component').then(m => m.PurchaseOrderEditComponent)
       },
       {
+        // Goods going back to a supplier — the reverse of receiving them.
+        path: 'purchase-returns',
+        loadComponent: () =>
+          import('./features/purchase-returns/purchase-returns.component').then(m => m.PurchaseReturnsComponent)
+      },
+      {
         // Pay a supplier once, against their balance, rather than bill by bill.
         path: 'payments/suppliers',
         loadComponent: () =>

@@ -59,6 +59,7 @@ import { NotificationService } from '../../core/notifications/notification.servi
           <h2>Quantities out</h2>
           <div class="sum-row"><span>Sold</span><span class="mono">{{ d.totalSold | number:'1.0-3' }}</span></div>
           <div class="sum-row"><span>Wasted</span><span class="mono">{{ d.totalWasted | number:'1.0-3' }}</span></div>
+          <div class="sum-row"><span>Purchase return</span><span class="mono">{{ d.totalPurchaseReturned | number:'1.0-3' }}</span></div>
           <div class="sum-row"><span>Transferred out</span><span class="mono">{{ d.totalTransferredOut | number:'1.0-3' }}</span></div>
           <div class="sum-row"><span>Adjusted down</span><span class="mono">{{ d.totalAdjustedOut | number:'1.0-3' }}</span></div>
           <div class="sum-total"><span>Total out</span><span class="mono">{{ totalOut(d) | number:'1.0-3' }}</span></div>
@@ -220,7 +221,8 @@ export class ProductStockHistoryComponent {
   }
 
   protected totalOut(d: ProductStockHistoryDto): number {
-    return d.totalSold + d.totalWasted + d.totalTransferredOut + d.totalAdjustedOut;
+    return d.totalSold + d.totalWasted + d.totalTransferredOut
+         + d.totalPurchaseReturned + d.totalAdjustedOut;
   }
 
   /**
@@ -241,6 +243,7 @@ export class ProductStockHistoryComponent {
       case StockMovementType.TransferIn: return 'Transfer in';
       case StockMovementType.TransferOut: return 'Transfer out';
       case StockMovementType.SaleReturn: return 'Sell return';
+      case StockMovementType.PurchaseReturn: return 'Purchase return';
       default: return 'Movement';
     }
   }
@@ -252,7 +255,8 @@ export class ProductStockHistoryComponent {
       case StockMovementType.SaleReturn: return 't-in';
       case StockMovementType.Sale:
       case StockMovementType.Wastage:
-      case StockMovementType.TransferOut: return 't-out';
+      case StockMovementType.TransferOut:
+      case StockMovementType.PurchaseReturn: return 't-out';
       default: return 't-adj';
     }
   }
