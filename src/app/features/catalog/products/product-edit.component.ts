@@ -1403,7 +1403,9 @@ export class ProductEditComponent {
         this.setBarcodeBaseline(p.barcodes ?? []);
       });
       this.api.get(routeId).subscribe(p => this.imagePreview.set(this.absoluteImageUrl(p.imageUrl)));
-      this.loadModifierGroups(routeId);
+      // Modifier endpoints are restaurant-only server-side, so a retail tenant must not
+      // ask for them — the panel is hidden for them anyway.
+      if (this.vertical.can('modifiers')) this.loadModifierGroups(routeId);
     }
   }
 

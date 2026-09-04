@@ -2201,7 +2201,10 @@ export class PosComponent {
       this.notify.info(`${open.orderNumber || 'Ticket'} parked — it belongs to the branch you just left.`);
     }
 
-    this.tablesApi.list({ branchId: this.branchId }).subscribe(list => this.tables.set(list));
+    // Tables are restaurant-only server-side; a retail till has no floor to load.
+    if (this.vertical.can('tables')) {
+      this.tablesApi.list({ branchId: this.branchId }).subscribe(list => this.tables.set(list));
+    }
     // Prices are per branch, so the catalogue is refetched for the new one.
     this.loadCatalog();
     // Keep the rest of the app on the same outlet, and remember it across refreshes.
