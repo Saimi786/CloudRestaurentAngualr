@@ -1,6 +1,7 @@
 import { DecimalPipe } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, HostListener, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { BranchesApi } from '../../core/api/branches.api';
 import { CategoriesApi } from '../../core/api/categories.api';
 import { CustomersApi } from '../../core/api/customers.api';
@@ -8,313 +9,795 @@ import { ModifierGroupsApi } from '../../core/api/modifier-groups.api';
 import { OrdersApi } from '../../core/api/orders.api';
 import { ProductsApi } from '../../core/api/products.api';
 import { TablesApi } from '../../core/api/tables.api';
+import { ActiveLocationService } from '../../core/active-location/active-location.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { userMessage } from '../../core/errors/problem-details.helper';
 import {
-  BranchDto, CategoryDto, CustomerDto, ModifierGroupDto, OrderDto, OrderType,
-  PaymentMethod, ProductDto, TableDto
+  BranchDto, CategoryDto, ContactType, CustomerDto, ModifierGroupDto, OrderDto,
+  OrderStatus, OrderSummaryDto, OrderType, PaymentMethod, ProductDto, TableDto
 } from '../../core/models';
 import { NotificationService } from '../../core/notifications/notification.service';
+import { NotificationHostComponent } from '../../shared/notification-host/notification-host.component';
+import { VerticalService } from '../../core/vertical/vertical.service';
 
 @Component({
   selector: 'app-pos',
   standalone: true,
-  imports: [FormsModule, DecimalPipe],
+  imports: [FormsModule, DecimalPipe, RouterLink, NotificationHostComponent],
   template: `
-    <div class="pos">
-      <!-- LEFT: products + filters -->
-      <div class="pos-left">
-        <div class="pos-toolbar">
-          <select class="branch-select" [(ngModel)]="branchId" (ngModelChange)="onBranchChange()">
+    <div class="till">
+
+      <!-- ============================================================
+           TOP STATUS BAR
+           ============================================================ -->
+      <header class="till-top">
+        <div class="brand">
+          <span class="brand-mark">CR</span>
+          <span class="brand-text">
+            <strong>{{ vertical.tenant()?.name || 'CloudRestaurent' }}</strong>
+            <small>{{ vertical.isRetail() ? 'Retail POS' : 'Restaurant POS' }}</small>
+          </span>
+        </div>
+
+        <label class="top-pill">
+          <span class="tp-ico">📍</span>
+          <select [(ngModel)]="branchId" (ngModelChange)="onBranchChange()" aria-label="Branch">
             @for (b of branches(); track b.id) {
-              <option [value]="b.id">📍 {{ b.name }}</option>
+              <option [value]="b.id">{{ b.name }}</option>
             }
           </select>
-          <input class="search" type="search" placeholder="🔍 Search SKU, name, or scan barcode…"
-                 [(ngModel)]="search" />
+        </label>
+
+        @if (auth.user(); as u) {
+          <div class="top-pill static" [title]="u.email">
+            <span class="tp-ico">👤</span>
+            <span>{{ u.fullName }}</span>
+          </div>
+        }
+
+        <div class="top-stat">
+          <span class="dot ok"></span>
+          <span class="ts-text">
+            <strong>Online</strong>
+            <small>{{ openOrders().length }} open ticket{{ openOrders().length === 1 ? '' : 's' }}</small>
+          </span>
         </div>
 
-        <div class="category-chips">
-          <button type="button"
-                  class="chip"
-                  [class.active]="!categoryFilter"
-                  (click)="categoryFilter = ''">
-            All
+        <div class="top-clock">
+          <strong>{{ clockTime() }}</strong>
+          <small>{{ clockDate() }}</small>
+        </div>
+
+        @if (auth.impersonating(); as supporting) {
+          <span class="sup-chip" [title]="'Support session for ' + supporting">🔑 Support</span>
+        }
+
+        <a class="exit-btn" routerLink="/dashboard" title="Back to the back office">✕</a>
+      </header>
+
+      <div class="till-body">
+
+        <!-- ============================================================
+             ACTION RAIL
+             ============================================================ -->
+        <nav class="rail">
+          <button type="button" class="rail-btn primary" (click)="newSale()">
+            <span class="r-ico">🛒</span><span class="r-text">New Sale</span><kbd>F1</kbd>
           </button>
-          @for (c of categories(); track c.id) {
-            <button type="button"
-                    class="chip"
-                    [class.active]="categoryFilter === c.id"
-                    (click)="categoryFilter = c.id">
-              {{ c.name }}
+          @if (vertical.can('tables')) {
+            <a class="rail-btn" routerLink="/restaurant/tables">
+              <span class="r-ico">🍽️</span><span class="r-text">Tables</span><kbd>F2</kbd>
+            </a>
+          }
+          <button type="button" class="rail-btn" (click)="parkOrder()" [disabled]="!order()">
+            <span class="r-ico">⏸</span><span class="r-text">Hold</span><kbd>F3</kbd>
+          </button>
+          <button type="button" class="rail-btn" (click)="openOrdersPanel()">
+            <span class="r-ico">🧾</span><span class="r-text">Orders</span>
+            @if (openOrders().length > 0) { <span class="r-badge">{{ openOrders().length }}</span> }
+            <kbd>F4</kbd>
+          </button>
+          <a class="rail-btn" routerLink="/customers">
+            <span class="r-ico">👥</span><span class="r-text">Customers</span><kbd>F6</kbd>
+          </a>
+          <a class="rail-btn" routerLink="/cash-registers/shifts">
+            <span class="r-ico">💰</span><span class="r-text">Cash Drawer</span><kbd>F7</kbd>
+          </a>
+          <a class="rail-btn" routerLink="/reports">
+            <span class="r-ico">📊</span><span class="r-text">Reports</span>
+          </a>
+          <span class="rail-spacer"></span>
+          <a class="rail-btn muted-btn" routerLink="/dashboard">
+            <span class="r-ico">⚙️</span><span class="r-text">Back office</span>
+          </a>
+        </nav>
+
+        <!-- ============================================================
+             CATALOG
+             ============================================================ -->
+        <main class="catalog">
+          <!-- Order type: set before the sale starts, shown as state once it has. -->
+          <div class="mode-strip">
+            @if (vertical.can('dineIn')) {
+              <button type="button" class="mode-btn" [class.on]="activeType() === 0"
+                      (click)="pickType(0)" [disabled]="!!order()">
+                <span>🍽️</span> Dine In
+              </button>
+            }
+            <button type="button" class="mode-btn" [class.on]="activeType() === 1"
+                    (click)="pickType(1)" [disabled]="!!order()">
+              <span>{{ vertical.can('dineIn') ? '🥡' : '🛍️' }}</span>
+              {{ vertical.can('dineIn') ? 'Takeaway' : 'Counter' }}
             </button>
-          }
-        </div>
-
-        <div class="product-grid">
-          @for (p of filteredProducts(); track p.id) {
-            <button class="product-tile" type="button" (click)="onProductClick(p)" [disabled]="!order()">
-              <div class="tile-thumb" [style.background]="tileGradient(p.id)">
-                {{ tileInitial(p.name) }}
-              </div>
-              <div class="tile-body">
-                <div class="product-name">{{ p.name }}</div>
-                <div class="product-sku mono">{{ p.sku }}</div>
-              </div>
-              <div class="product-price">{{ p.basePriceAmount | number:'1.2-2' }} <span class="ccy">{{ p.basePriceCurrency }}</span></div>
+            <button type="button" class="mode-btn" [class.on]="activeType() === 2"
+                    (click)="pickType(2)" [disabled]="!!order()">
+              <span>🛵</span> Delivery
             </button>
-          }
-          @if (filteredProducts().length === 0 && !loadingProducts()) {
-            <div class="empty-grid">
-              <div class="empty-icon">🍽️</div>
-              <p>No products match the current filter.</p>
-            </div>
-          }
-        </div>
-      </div>
 
-      <!-- RIGHT: order panel -->
-      <div class="pos-right">
-        @let o = order();
-        @if (!o) {
-          <div class="open-form panel">
-            <h2>🛒 New Order</h2>
-            <p class="muted small" style="margin: 0 0 1rem;">Pick the order type and (optionally) attach a customer.</p>
-
-            <div class="field">
-              <label>Order type</label>
-              <div class="type-picker">
-                <button type="button" class="type-card" [class.selected]="Number(newType) === 0" (click)="newType = 0">
-                  <span class="ico">🍽️</span>
-                  <span class="title">Dine-in</span>
-                  <span class="muted small">Table service</span>
-                </button>
-                <button type="button" class="type-card" [class.selected]="Number(newType) === 1" (click)="newType = 1">
-                  <span class="ico">🥡</span>
-                  <span class="title">Takeaway</span>
-                  <span class="muted small">Pickup</span>
-                </button>
-                <button type="button" class="type-card" [class.selected]="Number(newType) === 2" (click)="newType = 2">
-                  <span class="ico">🛵</span>
-                  <span class="title">Delivery</span>
-                  <span class="muted small">Out for delivery</span>
-                </button>
-              </div>
-            </div>
-
-            @if (Number(newType) === 0) {
-              <div class="field">
-                <label>Table</label>
+            @if (order()) {
+              <span class="mode-note">Order type is fixed once the ticket is open.</span>
+            } @else if (activeType() === 0 && vertical.can('tables')) {
+              <label class="table-pick">
+                <span>Table</span>
                 <select [(ngModel)]="newTableId">
-                  <option value="">— Pick a table —</option>
+                  <option value="">— none —</option>
                   @for (t of branchTables(); track t.id) {
                     <option [value]="t.id">{{ t.code }} ({{ t.statusName }})</option>
                   }
                 </select>
+              </label>
+            }
+          </div>
+
+          <div class="cat-body">
+            <!-- Category rail -->
+            <aside class="cat-rail">
+              <button type="button" class="cr-btn" [class.on]="!categoryFilter()"
+                      (click)="categoryFilter.set('')">
+                <span class="cr-ico">🗂️</span>
+                <span class="cr-text">All Items</span>
+                <span class="cr-n">{{ sellableCount() }}</span>
+              </button>
+              @for (c of categories(); track c.id) {
+                <button type="button" class="cr-btn" [class.on]="categoryFilter() === c.id"
+                        (click)="categoryFilter.set(c.id)">
+                  <span class="cr-ico">{{ categoryIcon(c.name) }}</span>
+                  <span class="cr-text">{{ c.name }}</span>
+                  <span class="cr-n">{{ countInCategory(c.id) }}</span>
+                </button>
+              }
+            </aside>
+
+            <!-- Search + products -->
+            <div class="cat-main">
+              <div class="search-row">
+                <div class="search-wrap">
+                  <span class="s-ico">🔍</span>
+                  <input #searchBox class="search" type="search" autocomplete="off"
+                         placeholder="Search product, SKU, barcode…"
+                         [ngModel]="search()" (ngModelChange)="search.set($event)"
+                         (keydown.enter)="onScanEnter()"
+                         (keydown.escape)="search.set('')" />
+                  @if (search()) {
+                    <button type="button" class="s-clear" (click)="search.set('')" aria-label="Clear">×</button>
+                  }
+                  <span class="scan-badge" title="A USB scanner types the code and presses Enter">
+                    <svg viewBox="0 0 24 16" aria-hidden="true">
+                      <rect x="1"  y="1" width="2"   height="14" />
+                      <rect x="4.5" y="1" width="1"  height="14" />
+                      <rect x="7"  y="1" width="2.5" height="14" />
+                      <rect x="11" y="1" width="1"   height="14" />
+                      <rect x="13.5" y="1" width="2" height="14" />
+                      <rect x="17" y="1" width="1"   height="14" />
+                      <rect x="19.5" y="1" width="2.5" height="14" />
+                    </svg>
+                  </span>
+                </div>
+                <div class="view-toggle">
+                  <button type="button" [class.on]="viewMode() === 'grid'" (click)="viewMode.set('grid')"
+                          title="Grid view" aria-label="Grid view">
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <rect x="1" y="1" width="6" height="6" rx="1.5" />
+                      <rect x="9" y="1" width="6" height="6" rx="1.5" />
+                      <rect x="1" y="9" width="6" height="6" rx="1.5" />
+                      <rect x="9" y="9" width="6" height="6" rx="1.5" />
+                    </svg>
+                  </button>
+                  <button type="button" [class.on]="viewMode() === 'list'" (click)="viewMode.set('list')"
+                          title="List view" aria-label="List view">
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <rect x="1" y="2"    width="14" height="2.2" rx="1.1" />
+                      <rect x="1" y="6.9"  width="14" height="2.2" rx="1.1" />
+                      <rect x="1" y="11.8" width="14" height="2.2" rx="1.1" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              @if (viewMode() === 'grid') {
+                <div class="product-grid">
+                  @if (loadingProducts()) {
+                    @for (i of skeletons; track i) { <div class="tile skeleton"></div> }
+                  }
+                  @for (p of filteredProducts(); track p.id) {
+                    <button class="tile" type="button" (click)="onProductClick(p)"
+                            [disabled]="!p.isAvailable"
+                            [class.unavailable]="!p.isAvailable"
+                            [title]="p.isAvailable ? p.name : p.name + ' — currently off the menu'">
+                      <div class="tile-media">
+                        @if (p.imageUrl) {
+                          <img [src]="p.imageUrl" [alt]="p.name" loading="lazy" />
+                        } @else {
+                          <span class="tile-initial" [style.background]="tileGradient(p.id)">{{ tileInitial(p.name) }}</span>
+                        }
+                        @if (!p.isAvailable) { <span class="tile-flag">86</span> }
+                      </div>
+                      <div class="tile-body">
+                        <div class="tile-name">{{ p.name }}</div>
+                        <div class="tile-price">
+                          {{ p.basePriceCurrency }} {{ p.effectivePriceAmount | number:'1.0-2' }}
+                        </div>
+                        @if (p.appliedRuleName) {
+                          <!-- A branch or happy-hour rule is in play; say so, and show
+                               what it replaced so nobody thinks the tile is wrong. -->
+                          <div class="tile-rule" [title]="p.appliedRuleName">
+                            <s>{{ p.basePriceAmount | number:'1.0-2' }}</s> {{ p.appliedRuleName }}
+                          </div>
+                        }
+                      </div>
+                    </button>
+                  }
+                  @if (filteredProducts().length === 0 && !loadingProducts()) {
+                    <div class="empty-grid">
+                      <div class="empty-icon">🍽️</div>
+                      <strong>Nothing here</strong>
+                      <p class="muted small">
+                        @if (search()) { No product matches "{{ search() }}". }
+                        @else { This category has no sellable products yet. }
+                      </p>
+                    </div>
+                  }
+                </div>
+              } @else {
+                <div class="product-list">
+                  @for (p of filteredProducts(); track p.id) {
+                    <button class="plist-row" type="button" (click)="onProductClick(p)"
+                            [disabled]="!p.isAvailable" [class.unavailable]="!p.isAvailable">
+                      <span class="pl-thumb">
+                        @if (p.imageUrl) { <img [src]="p.imageUrl" [alt]="p.name" loading="lazy" /> }
+                        @else { <span class="tile-initial" [style.background]="tileGradient(p.id)">{{ tileInitial(p.name) }}</span> }
+                      </span>
+                      <span class="pl-name">
+                        <strong>{{ p.name }}</strong>
+                        @if (codeOf(p); as code) { <small class="mono">{{ code }}</small> }
+                      </span>
+                      @if (!p.isAvailable) { <span class="pl-86">86</span> }
+                      <span class="pl-price mono">
+                        {{ p.effectivePriceAmount | number:'1.2-2' }}
+                      </span>
+                    </button>
+                  }
+                  @if (filteredProducts().length === 0 && !loadingProducts()) {
+                    <div class="empty-grid"><div class="empty-icon">🍽️</div><strong>Nothing here</strong></div>
+                  }
+                </div>
+              }
+            </div>
+          </div>
+        </main>
+
+        <!-- ============================================================
+             TICKET
+             ============================================================ -->
+        <aside class="ticket">
+          @let o = order();
+
+          <!-- Customer -->
+          <div class="tk-customer">
+            <span class="tkc-avatar">{{ o?.customerName ? tileInitial(o!.customerName!) : '👤' }}</span>
+            <span class="tkc-text">
+              <small>Customer</small>
+              <strong>{{ o?.customerName || foundCustomer()?.fullName || 'Walk-in customer' }}</strong>
+            </span>
+            <span class="tkc-actions">
+              <button type="button" class="tkc-change" (click)="openCustomerPicker(false)">Change</button>
+              <button type="button" class="tkc-add" title="Add a new customer"
+                      aria-label="Add a new customer" (click)="openCustomerPicker(true)">+</button>
+            </span>
+          </div>
+
+          <!-- Ticket meta -->
+          <div class="tk-meta">
+            @if (o) {
+              <span class="tkm-chip">{{ o.typeName }}</span>
+              @if (o.tableCode) { <span class="tkm-chip">Table {{ o.tableCode }}</span> }
+              @if (o.isCreditSale) { <span class="tkm-chip credit">On account</span> }
+              @if (o.orderNumber) { <span class="tkm-chip mono">{{ o.orderNumber }}</span> }
+              <span class="tkm-spacer"></span>
+              <span class="muted small">{{ itemCount(o) | number:'1.0-2' }} item{{ itemCount(o) === 1 ? '' : 's' }}</span>
+            } @else {
+              <span class="muted small">No sale in progress</span>
+            }
+          </div>
+
+          <!-- Lines -->
+          @if (!o) {
+            <div class="tk-empty">
+              <span class="tke-ico">🛒</span>
+              <strong>{{ opening() ? 'Opening ticket…' : 'Ready' }}</strong>
+              <p class="muted small">
+                Tap a product or scan a barcode — the ticket opens on the first item.
+              </p>
+              @if (vertical.can('dineIn') && activeType() === 0 && !newTableId) {
+                <p class="muted small">Pick a table above if this is a dine-in order.</p>
+              }
+            </div>
+          } @else {
+            <div class="tk-lines">
+              <div class="tkl-head">
+                <span>#</span><span>Item</span><span class="c">Qty</span>
+                <span class="r">Price</span><span class="r">Total</span><span></span>
+              </div>
+
+              @if (o.lines.length === 0) {
+                <div class="tk-empty small-pad">
+                  <span class="tke-ico">🧾</span>
+                  <strong>Cart is empty</strong>
+                  <p class="muted small">Tap a product on the left, or scan a barcode.</p>
+                </div>
+              }
+
+              @for (line of o.lines; track line.id; let i = $index) {
+                <div class="tkl-row" [class.busy]="busyLine() === line.id">
+                  <span class="tkl-n">{{ i + 1 }}</span>
+                  <span class="tkl-item">
+                    <strong>{{ line.productName }}</strong>
+                    @if (line.modifiers.length > 0) {
+                      <small class="tkl-mods">
+                        @for (m of line.modifiers; track m.id) {
+                          {{ m.name }}@if (!$last) {, }
+                        }
+                      </small>
+                    }
+                    @if (line.notes) { <small class="tkl-mods">"{{ line.notes }}"</small> }
+                  </span>
+
+                  @if (o.status === 0) {
+                    <span class="tkl-qty">
+                      <button type="button" (click)="decLine(line.id, line.quantity)"
+                              [disabled]="busyLine() === line.id" aria-label="One less">−</button>
+                      <b>{{ line.quantity }}</b>
+                      <button type="button" (click)="incLine(line.id, line.quantity)"
+                              [disabled]="busyLine() === line.id" aria-label="One more">+</button>
+                    </span>
+                  } @else {
+                    <span class="tkl-qty static"><b>{{ line.quantity }}</b></span>
+                  }
+
+                  @if (o.status === 0 && canEditPrice()) {
+                    <button type="button" class="r mono price-btn" title="Tap to override the unit price"
+                            (click)="overrideLinePrice(line.id, line.unitPriceAmount)">
+                      {{ line.unitPriceAmount | number:'1.0-2' }}
+                    </button>
+                  } @else {
+                    <span class="r mono">{{ line.unitPriceAmount | number:'1.0-2' }}</span>
+                  }
+                  <span class="r mono strong">{{ line.subtotal | number:'1.0-2' }}</span>
+
+                  <span class="tkl-x">
+                    @if (o.status === 0) {
+                      <button type="button" class="danger" title="Remove line"
+                              (click)="removeLine(line.id)">×</button>
+                    }
+                  </span>
+                </div>
+              }
+            </div>
+
+            <!-- Quick actions -->
+            @if (o.status === 0) {
+              <div class="tk-quick">
+                <button type="button" class="qbtn" (click)="applyDiscount()" [disabled]="o.lines.length === 0">
+                  <span>%</span> {{ o.discountAmount > 0 ? 'Discount ' + (o.discountAmount | number:'1.0-2') : 'Discount' }}
+                </button>
+                @if (o.discountAmount > 0) {
+                  <button type="button" class="qbtn" (click)="clearDiscount()"><span>⟲</span> Clear</button>
+                }
+                <button type="button" class="qbtn" (click)="redeemPoints()"
+                        [disabled]="o.lines.length === 0 || !o.customerId">
+                  <span>★</span> {{ o.rewardPointsRedeemed > 0 ? o.rewardPointsRedeemed + ' pts' : 'Points' }}
+                </button>
+                <button type="button" class="qbtn danger" (click)="clearCart()" [disabled]="o.lines.length === 0">
+                  <span>🗑</span> Delete all
+                </button>
               </div>
             }
 
-            <div class="field">
-              <label>Customer phone (optional)</label>
-              <div style="display:flex;gap:0.4rem;">
-                <input type="search" placeholder="+92-300-…" [(ngModel)]="phoneLookup" style="flex:1;" />
-                <button type="button" class="btn btn-sm" (click)="lookupCustomer()" [disabled]="!phoneLookup">Find</button>
-              </div>
-              @if (foundCustomer(); as c) {
-                <div class="customer-found">
-                  <div class="customer-avatar">{{ tileInitial(c.fullName) }}</div>
-                  <div>
-                    <strong>{{ c.fullName }}</strong>
-                    <div class="muted small">★ {{ c.totalRewardPoints }} reward points</div>
-                  </div>
-                </div>
-              }
-            </div>
-
-            <button type="button" class="btn btn-primary btn-lg" (click)="openOrder()" [disabled]="opening()" style="margin-top:0.5rem;">
-              {{ opening() ? 'Opening…' : '→ Open Order' }}
-            </button>
-          </div>
-        } @else {
-          <div class="order-panel">
-            <div class="order-header">
-              <div class="order-head-main">
-                <div class="order-type-badge" [class.dine-in]="o.type === 0" [class.takeaway]="o.type === 1" [class.delivery]="o.type === 2">
-                  {{ o.type === 0 ? '🍽️' : o.type === 1 ? '🥡' : '🛵' }}
-                  {{ o.typeName }}
-                </div>
-                @if (o.orderNumber) {
-                  <span class="order-num mono">{{ o.orderNumber }}</span>
-                }
-              </div>
-              <div class="order-head-meta">
-                @if (o.tableCode) {
-                  <span class="meta-chip">Table {{ o.tableCode }}</span>
-                }
-                @if (o.customerName) {
-                  <span class="meta-chip customer">👤 {{ o.customerName }}</span>
-                } @else {
-                  <span class="meta-chip walk-in">Walk-in</span>
-                }
-              </div>
-              @if (o.status === 0) {
-                <button class="btn btn-sm btn-ghost" type="button" (click)="resetOrder()" title="Start a new order">+ New</button>
-              }
-            </div>
-
-            <div class="order-lines">
-              @if (o.lines.length === 0) {
-                <div class="empty">No lines yet — click products on the left.</div>
-              } @else {
-                @for (line of o.lines; track line.id) {
-                  <div class="order-line">
-                    <div class="line-main">
-                      <div>
-                        <strong>{{ line.quantity }}× {{ line.productName }}</strong>
-                        @if (line.modifiers.length > 0) {
-                          <div class="muted line-mods">
-                            @for (m of line.modifiers; track m.id) {
-                              <span>+ {{ m.name }}{{ m.priceAdjustmentAmount > 0 ? ' (' + (m.priceAdjustmentAmount | number:'1.2-2') + ')' : '' }}</span>
-                            }
-                          </div>
-                        }
-                        @if (line.notes) { <div class="muted line-mods">"{{ line.notes }}"</div> }
-                      </div>
-                      <div style="text-align:right;">
-                        <div class="mono">{{ line.subtotal | number:'1.2-2' }}</div>
-                        <div class="muted small mono">{{ '@' }}{{ line.unitPriceAmount | number:'1.2-2' }}</div>
-                        @if (o.status === 0) {
-                          @if (canEditPrice()) {
-                            <button class="btn btn-sm" type="button" title="Override unit price"
-                                    (click)="overrideLinePrice(line.id, line.unitPriceAmount)">$</button>
-                          }
-                          <button class="btn btn-sm btn-danger" type="button" (click)="removeLine(line.id)">×</button>
-                        }
-                      </div>
-                    </div>
-                  </div>
-                }
-              }
-            </div>
-
-            <div class="order-totals">
-              <div class="row"><span>Subtotal</span><span class="mono">{{ o.subtotalAmount | number:'1.2-2' }} {{ o.currency }}</span></div>
-              @if (o.taxAmount > 0) {
-                <div class="row"><span>Tax</span><span class="mono">{{ o.taxAmount | number:'1.2-2' }} {{ o.currency }}</span></div>
-              }
+            <!-- Totals -->
+            <div class="tk-totals">
+              <div class="ttl-row"><span>Subtotal</span><span class="mono">{{ o.subtotalAmount | number:'1.2-2' }}</span></div>
               @if (o.discountAmount > 0) {
-                <div class="row"><span>Discount</span><span class="mono">−{{ o.discountAmount | number:'1.2-2' }} {{ o.currency }}</span></div>
+                <div class="ttl-row neg"><span>Discount</span><span class="mono">−{{ o.discountAmount | number:'1.2-2' }}</span></div>
               }
               @if (o.rewardPointsRedeemed > 0) {
-                <div class="row"><span>Points ({{ o.rewardPointsRedeemed }})</span><span class="mono">−{{ o.rewardPointsRedeemedAmount | number:'1.2-2' }} {{ o.currency }}</span></div>
+                <div class="ttl-row neg"><span>Points ({{ o.rewardPointsRedeemed }})</span><span class="mono">−{{ o.rewardPointsRedeemedAmount | number:'1.2-2' }}</span></div>
               }
-              <div class="row total"><span>Grand Total</span><span class="mono">{{ o.grandTotalAmount | number:'1.2-2' }} {{ o.currency }}</span></div>
-              <div class="row"><span>Paid</span><span class="mono">{{ o.paidTotal | number:'1.2-2' }} {{ o.currency }}</span></div>
-              <div class="row total"><span>Balance</span><span class="mono">{{ o.balance | number:'1.2-2' }} {{ o.currency }}</span></div>
+              @if (o.taxAmount > 0) {
+                <div class="ttl-row"><span>Tax</span><span class="mono">{{ o.taxAmount | number:'1.2-2' }}</span></div>
+              }
+              <div class="ttl-grand">
+                <span>Total</span>
+                <strong class="mono">{{ o.currency }} {{ o.grandTotalAmount | number:'1.2-2' }}</strong>
+              </div>
+              @if (o.paidTotal > 0 && o.balance > 0.001) {
+                <div class="ttl-row due"><span>Balance due</span><span class="mono">{{ o.balance | number:'1.2-2' }}</span></div>
+              }
+              @if (o.balance < -0.001) {
+                <div class="ttl-change"><span>Change due</span><strong class="mono">{{ -o.balance | number:'1.2-2' }}</strong></div>
+              }
             </div>
 
+            <!-- Actions -->
             @if (o.status === 0) {
-              <div class="discount-bar">
-                <button class="btn btn-sm" type="button" (click)="applyDiscount()" [disabled]="o.lines.length === 0">
-                  {{ o.discountAmount > 0 ? 'Edit discount' : '− Discount' }}
+            <!-- Most sales are the exact amount in cash or on a card. One tap takes the
+                 payment and closes the ticket, instead of sheet → tender → take → complete. -->
+            @if (o.balance > 0.001 && o.lines.length > 0) {
+              <div class="quick-tender">
+                <button type="button" class="qt qt-cash" [disabled]="finalising()"
+                        (click)="quickFinalise(o, 0)">
+                  <span class="qt-ico">💵</span>
+                  <span class="qt-text">
+                    <strong>Cash</strong>
+                    <small>{{ o.balance | number:'1.0-2' }}</small>
+                  </span>
                 </button>
-                @if (o.discountAmount > 0) {
-                  <button class="btn btn-sm" type="button" (click)="clearDiscount()">Clear</button>
-                }
-                <button class="btn btn-sm" type="button" (click)="redeemPoints()" [disabled]="o.lines.length === 0 || !o.customerId">
-                  {{ o.rewardPointsRedeemed > 0 ? '★ ' + o.rewardPointsRedeemed + ' pts' : '★ Redeem points' }}
+                <button type="button" class="qt qt-card" [disabled]="finalising()"
+                        (click)="quickFinalise(o, 1)">
+                  <span class="qt-ico">💳</span>
+                  <span class="qt-text">
+                    <strong>Card</strong>
+                    <small>{{ o.balance | number:'1.0-2' }}</small>
+                  </span>
                 </button>
-                @if (o.rewardPointsRedeemed > 0) {
-                  <button class="btn btn-sm" type="button" (click)="clearRedemption()">Clear ★</button>
-                }
-                <span class="split-helper muted small">Split:</span>
-                <button class="btn btn-sm" type="button" (click)="splitEqually(2)" [disabled]="o.balance <= 0.001">2 ways</button>
-                <button class="btn btn-sm" type="button" (click)="splitEqually(3)" [disabled]="o.balance <= 0.001">3 ways</button>
-                <button class="btn btn-sm" type="button" (click)="splitEqually(4)" [disabled]="o.balance <= 0.001">4 ways</button>
               </div>
+            }
 
-              <!-- Quick cash buttons — biggest UX win for cash drawers. -->
-              @if (Number(payMethod) === 0 && o.balance > 0.001) {
-                <div class="quick-cash">
-                  @for (q of quickCashAmounts(o.balance); track q.label) {
-                    <button class="cash-key" type="button" (click)="payAmount = q.value">
-                      {{ q.label }}
-                    </button>
-                  }
-                  <button class="cash-key cash-key-exact" type="button" (click)="payAmount = roundUp2(o.balance)">
-                    Exact
-                  </button>
-                </div>
-              }
-
-              <div class="payments-form">
-                <div class="method-tabs">
-                  @for (m of paymentMethods; track m.value) {
-                    <button class="method-tab" type="button"
-                            [class.active]="Number(payMethod) === m.value"
-                            (click)="payMethod = m.value">
-                      <span class="method-ico">{{ m.icon }}</span>
-                      <span>{{ m.label }}</span>
-                    </button>
-                  }
-                </div>
-                <div class="pay-input-row">
-                  <input type="number" step="0.01" min="0"
-                         [(ngModel)]="payAmount"
-                         placeholder="0.00"
-                         class="pay-input mono" />
-                  <button class="btn btn-primary btn-pay" type="button"
-                          (click)="recordPayment()"
-                          [disabled]="!payAmount || payAmount <= 0">
-                    + Add Payment
-                  </button>
-                </div>
-              </div>
-
-              <div class="actions">
-                <button class="btn" type="button" (click)="printReceipt(o.id)" [disabled]="o.lines.length === 0">🖨 Print</button>
-                <button class="btn btn-danger" type="button" (click)="voidOrder()">Void</button>
-                <button class="btn btn-primary btn-close-order" type="button" [disabled]="o.balance > 0.001 || o.lines.length === 0" (click)="closeOrder()">
-                  ✓ Close Order
+              <div class="tk-actions">
+                <button type="button" class="act-sm" (click)="parkOrder()">
+                  <span>⏸</span><small>Hold</small>
+                </button>
+                <button type="button" class="act-sm" (click)="splitEqually(2)" [disabled]="o.balance <= 0.001">
+                  <span>👥</span><small>Split</small>
+                </button>
+                <button type="button" class="act-pay" (click)="openPay()"
+                        [disabled]="o.lines.length === 0">
+                  <span class="ap-ico">💳</span>
+                  <span class="ap-text">{{ o.balance > 0.001 ? 'Pay' : 'Complete' }}</span>
+                  <kbd>F8</kbd>
                 </button>
               </div>
             } @else {
-              <div class="closed-banner">
-                Order {{ o.statusName }}
-                <button class="btn btn-primary" type="button" (click)="printReceipt(o.id)" style="margin-left: auto;">🖨 Print Receipt</button>
+              <div class="tk-actions closed">
+                <button type="button" class="act-sm" (click)="printReceipt(o.id)"><span>🖨</span><small>Print</small></button>
+                <button type="button" class="act-pay done" (click)="newSale()">
+                  <span class="ap-text">{{ o.statusName }} · New sale</span>
+                </button>
               </div>
             }
-          </div>
-        }
+          }
+        </aside>
       </div>
+
+      <!-- ============================================================
+           FUNCTION KEYS
+           ============================================================ -->
+      <footer class="fkeys">
+        <button type="button" (click)="newSale()"><kbd>F1</kbd> New Sale</button>
+        <button type="button" (click)="parkOrder()" [disabled]="!order()"><kbd>F3</kbd> Hold</button>
+        <button type="button" (click)="openOrdersPanel()"><kbd>F4</kbd> Orders</button>
+        <button type="button" (click)="focusSearch()"><kbd>F9</kbd> Search</button>
+        <span class="fk-spacer"></span>
+        @if (order(); as o) {
+          <span class="fk-total">
+            {{ o.lines.length }} line{{ o.lines.length === 1 ? '' : 's' }} ·
+            <strong class="mono">{{ o.currency }} {{ o.grandTotalAmount | number:'1.2-2' }}</strong>
+          </span>
+        }
+        <button type="button" class="danger" (click)="voidOrder()" [disabled]="!order()">
+          <span>⏻</span> Void sale
+        </button>
+      </footer>
     </div>
 
-    <!-- Modifier picker dialog -->
-    @if (modifierPicker(); as picker) {
-      <div class="modal-backdrop" (click)="cancelModifierPick()">
-        <div class="modal" (click)="$event.stopPropagation()">
-          <h2>{{ picker.product.name }}</h2>
-          @for (g of picker.groups; track g.id) {
-            <div class="mod-group">
-              <div class="mod-group-header">
-                {{ g.name }}
-                <small class="muted">
-                  ({{ g.isRequired ? 'required, ' : '' }}{{ g.minSelect }}–{{ g.maxSelect }})
-                </small>
+    <app-notification-host />
+
+    <!-- ============================================================
+         PAYMENT SHEET
+         ============================================================ -->
+    @if (payOpen() && order(); as o) {
+      <div class="modal-backdrop" (click)="payOpen.set(false)">
+        <div class="pay-sheet" (click)="$event.stopPropagation()">
+          <div class="ps-head">
+            <div>
+              <small>Amount due</small>
+              <strong class="mono">{{ o.currency }} {{ o.balance > 0 ? (o.balance | number:'1.2-2') : '0.00' }}</strong>
+            </div>
+            <button type="button" class="ps-x" (click)="payOpen.set(false)" aria-label="Close">×</button>
+          </div>
+
+          <div class="ps-body">
+            <div class="ps-left">
+              <div class="method-tabs">
+                @for (m of paymentMethods; track m.value) {
+                  <button class="method-tab" type="button"
+                          [class.active]="Number(payMethod) === m.value"
+                          (click)="payMethod = m.value">
+                    <span class="method-ico">{{ m.icon }}</span>
+                    <span>{{ m.label }}</span>
+                  </button>
+                }
               </div>
-              @for (m of g.modifiers; track m.id) {
-                <label class="mod-option">
-                  <input type="checkbox"
-                         [checked]="picker.selected.has(m.id)"
-                         (change)="toggleModifier(m.id, $any($event.target).checked, g.maxSelect)" />
-                  <span>{{ m.name }}</span>
-                  @if (m.priceAdjustmentAmount > 0) {
-                    <span class="mono muted">+{{ m.priceAdjustmentAmount | number:'1.2-2' }}</span>
+
+              @if (Number(payMethod) === 0 && o.balance > 0.001) {
+                <div class="quick-cash">
+                  <button class="cash-key cash-key-exact" type="button" (click)="setPay(roundUp2(o.balance))">Exact</button>
+                  @for (q of quickCashAmounts(o.balance); track q.label) {
+                    <button class="cash-key" type="button" (click)="setPay(q.value)">{{ q.label }}</button>
                   }
-                </label>
+                </div>
+              }
+
+              <div class="pay-amount">
+                <span class="pa-label">Tendered</span>
+                <span class="pa-value mono">{{ payAmount ? (payAmount | number:'1.2-2') : '0.00' }}</span>
+                @if (payAmount > o.balance + 0.001 && Number(payMethod) === 0) {
+                  <span class="pa-change">change {{ payAmount - o.balance | number:'1.2-2' }}</span>
+                }
+              </div>
+
+              <div class="keypad">
+                @for (k of keypadKeys; track k) {
+                  <button type="button" class="kp"
+                          [class.kp-wide]="k === 'C'"
+                          [class.kp-fn]="k === 'C' || k === '⌫'"
+                          (click)="keyPress(k)">{{ k }}</button>
+                }
+              </div>
+
+              <button class="btn btn-primary btn-take" type="button"
+                      (click)="recordPayment()" [disabled]="!payAmount || payAmount <= 0">
+                + Take payment
+              </button>
+            </div>
+
+            <div class="ps-right">
+              <h3>This sale</h3>
+              <div class="ps-line"><span>Total</span><span class="mono">{{ o.grandTotalAmount | number:'1.2-2' }}</span></div>
+              @for (pmt of o.payments; track pmt.id) {
+                <div class="ps-line paid">
+                  <span>{{ pmt.methodName }}</span>
+                  <span class="mono">−{{ pmt.amount | number:'1.2-2' }}</span>
+                </div>
+              }
+              <div class="ps-line total">
+                <span>{{ o.balance > 0.001 ? 'Still due' : 'Settled' }}</span>
+                <span class="mono">{{ (o.balance > 0 ? o.balance : 0) | number:'1.2-2' }}</span>
+              </div>
+              @if (o.balance < -0.001) {
+                <div class="ps-change"><span>Change due</span><strong class="mono">{{ -o.balance | number:'1.2-2' }}</strong></div>
+              }
+
+              <button class="btn btn-complete" type="button"
+                      [disabled]="o.balance > 0.001 || o.lines.length === 0"
+                      (click)="closeOrder(); payOpen.set(false)">
+                ✓ Complete sale
+              </button>
+
+              <!-- Let a regular take the goods now and settle later. Needs a customer:
+                   a walk-in has no account to charge. -->
+              @if (o.balance > 0.001) {
+                @if (o.customerId) {
+                  <button class="btn btn-credit" type="button" (click)="closeOnCredit(o)">
+                    🧾 Charge {{ o.balance | number:'1.2-2' }} to account
+                  </button>
+                } @else {
+                  <button class="btn" type="button" (click)="payOpen.set(false); openCustomerPicker(false)">
+                    👤 Attach a customer to sell on credit
+                  </button>
+                }
+              }
+              <button class="btn" type="button" (click)="printReceipt(o.id)" [disabled]="o.lines.length === 0">
+                🖨 Print receipt
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- ============================================================
+         CUSTOMER PICKER
+         ============================================================ -->
+    @if (customerPickerOpen()) {
+      <div class="modal-backdrop" (click)="closeCustomerPicker()">
+        <div class="modal" (click)="$event.stopPropagation()">
+          <div class="orders-head">
+            <h2>{{ creatingCustomer() ? 'New customer' : 'Attach a customer' }}</h2>
+            <button class="ps-x" type="button" (click)="closeCustomerPicker()" aria-label="Close">×</button>
+          </div>
+
+          @if (!creatingCustomer()) {
+            <p class="muted small">Look them up by phone, or add them if they're new.</p>
+            <div class="field" style="display:flex;gap:0.4rem;">
+              <input #phoneBox type="search" placeholder="+92-300-…"
+                     [(ngModel)]="phoneLookup"
+                     (keydown.enter)="lookupCustomer()" style="flex:1;" />
+              <button type="button" class="btn" (click)="lookupCustomer()"
+                      [disabled]="!phoneLookup || lookingUp()">
+                {{ lookingUp() ? 'Searching…' : 'Find' }}
+              </button>
+            </div>
+
+            @if (foundCustomer(); as c) {
+              <div class="customer-found">
+                <div class="customer-avatar">{{ tileInitial(c.fullName) }}</div>
+                <div>
+                  <strong>{{ c.fullName }}</strong>
+                  <div class="muted small">{{ c.phone }} · ★ {{ c.totalRewardPoints }} points</div>
+                </div>
+              </div>
+              <div class="actions">
+                <button class="btn" (click)="closeCustomerPicker()">Cancel</button>
+                <button class="btn btn-primary" (click)="attachCustomer(c)">
+                  {{ order() ? 'Attach to this sale' : 'Use for next sale' }}
+                </button>
+              </div>
+            }
+
+            <!-- Not on file: offer to create them rather than making the cashier
+                 leave the till and come back. -->
+            @if (notFound()) {
+              <div class="not-found">
+                <strong>No customer with {{ notFound() }}</strong>
+                <p class="muted small">Add them now? You'll be asked for a name next.</p>
+                <div class="actions">
+                  <button class="btn" (click)="notFound.set(null)">No, keep looking</button>
+                  <button class="btn btn-primary" (click)="startCreate(notFound()!)">Yes, add customer</button>
+                </div>
+              </div>
+            }
+          } @else {
+            <p class="muted small">
+              Phone <strong>{{ newCustomer().phone }}</strong> — a couple more details and
+              they're on the ticket.
+            </p>
+            <div class="field">
+              <label>Full name *</label>
+              <input #nameBox type="text" placeholder="Who is this?"
+                     [value]="newCustomer().fullName"
+                     (input)="patchNewCustomer('fullName', $any($event.target).value)"
+                     (keydown.enter)="saveNewCustomer()" />
+            </div>
+            <div class="field">
+              <label>Phone *</label>
+              <input type="text" [value]="newCustomer().phone"
+                     (input)="patchNewCustomer('phone', $any($event.target).value)" />
+            </div>
+            <div class="field">
+              <label>Email</label>
+              <input type="email" placeholder="Optional"
+                     [value]="newCustomer().email"
+                     (input)="patchNewCustomer('email', $any($event.target).value)" />
+            </div>
+            <div class="field">
+              <label>Notes</label>
+              <input type="text" placeholder="Allergies, usual order, anything worth remembering"
+                     [value]="newCustomer().notes"
+                     (input)="patchNewCustomer('notes', $any($event.target).value)" />
+            </div>
+            @if (customerError()) { <div class="field-error">{{ customerError() }}</div> }
+            <div class="actions">
+              <button class="btn" (click)="creatingCustomer.set(false)" [disabled]="savingCustomer()">Back</button>
+              <button class="btn btn-primary" (click)="saveNewCustomer()"
+                      [disabled]="savingCustomer() || !newCustomer().fullName.trim() || !newCustomer().phone.trim()">
+                {{ savingCustomer() ? 'Saving…' : (order() ? 'Add & attach' : 'Add customer') }}
+              </button>
+            </div>
+          }
+        </div>
+      </div>
+    }
+
+    <!-- ============================================================
+         OPEN + RECENT ORDERS
+         ============================================================ -->
+    @if (ordersPanelOpen()) {
+      <div class="modal-backdrop" (click)="ordersPanelOpen.set(false)">
+        <div class="modal orders-modal" (click)="$event.stopPropagation()">
+          <div class="orders-head">
+            <h2>Orders</h2>
+            <button class="ps-x" type="button" (click)="ordersPanelOpen.set(false)" aria-label="Close">×</button>
+          </div>
+
+          <div class="orders-tabs">
+            <button type="button" class="otab" [class.active]="ordersTab() === 'open'"
+                    (click)="ordersTab.set('open')">
+              Held / open <span class="r-badge">{{ openOrders().length }}</span>
+            </button>
+            <button type="button" class="otab" [class.active]="ordersTab() === 'recent'"
+                    (click)="ordersTab.set('recent')">Recent</button>
+          </div>
+
+          @if (loadingOrders()) {
+            <div class="empty">Loading…</div>
+          } @else if (ordersInTab().length === 0) {
+            <div class="empty">
+              @if (ordersTab() === 'open') { Nothing held. Tickets you hold appear here. }
+              @else { No sales closed yet. }
+            </div>
+          } @else {
+            <div class="orders-list">
+              @for (r of ordersInTab(); track r.id) {
+                <button type="button" class="order-card" (click)="resumeOrder(r)">
+                  <div class="oc-main">
+                    <strong>{{ r.orderNumber || 'Draft ticket' }}</strong>
+                    <span class="oc-meta">
+                      {{ r.typeName }}
+                      @if (r.tableCode) { · Table {{ r.tableCode }} }
+                      @if (r.customerName) { · {{ r.customerName }} }
+                      · {{ r.lineCount }} line{{ r.lineCount === 1 ? '' : 's' }}
+                    </span>
+                    <span class="oc-time muted small">{{ timeAgo(r.openedAt) }}</span>
+                  </div>
+                  <div class="oc-money">
+                    <span class="mono">{{ r.grandTotalAmount | number:'1.2-2' }}</span>
+                    @if (r.status === 0 && r.balance > 0.001) {
+                      <span class="oc-due">{{ r.balance | number:'1.2-2' }} due</span>
+                    } @else if (r.status === 1) {
+                      <span class="oc-paid">paid</span>
+                    }
+                  </div>
+                </button>
               }
             </div>
           }
+        </div>
+      </div>
+    }
+
+    <!-- ============================================================
+         MODIFIERS
+         ============================================================ -->
+    @if (modifierPicker(); as picker) {
+      <div class="modal-backdrop" (click)="cancelModifierPick()">
+        <div class="modal mod-modal" (click)="$event.stopPropagation()">
+          <div class="orders-head">
+            <h2>{{ picker.product.name }}</h2>
+            <button class="ps-x" type="button" (click)="cancelModifierPick()" aria-label="Close">×</button>
+          </div>
+          <div class="mod-groups">
+            @for (g of picker.groups; track g.id) {
+              <div class="mod-group">
+                <div class="mod-group-header">
+                  {{ g.name }}
+                  <small class="muted">
+                    ({{ g.isRequired ? 'required, ' : '' }}{{ g.minSelect }}–{{ g.maxSelect }})
+                  </small>
+                </div>
+                @for (m of g.modifiers; track m.id) {
+                  <label class="mod-option">
+                    <input type="checkbox"
+                           [checked]="picker.selected.has(m.id)"
+                           (change)="toggleModifier(m.id, $any($event.target).checked, g.maxSelect)" />
+                    <span>{{ m.name }}</span>
+                    @if (m.priceAdjustmentAmount > 0) {
+                      <span class="mono muted">+{{ m.priceAdjustmentAmount | number:'1.2-2' }}</span>
+                    }
+                  </label>
+                }
+              </div>
+            }
+          </div>
           <div class="actions">
             <button class="btn" (click)="cancelModifierPick()">Cancel</button>
             <button class="btn btn-primary" (click)="confirmModifierPick()">Add to order</button>
@@ -324,483 +807,878 @@ import { NotificationService } from '../../core/notifications/notification.servi
     }
   `,
   styles: [`
-    :host { display: block; height: 100%; }
-    .pos {
-      display: grid;
-      grid-template-columns: 1fr 420px;
-      gap: 1rem;
-      height: calc(100vh - 100px);
+    /* =================================================================
+       The till is an appliance: it owns the viewport, nothing scrolls
+       except the product grid and the ticket lines.
+       ================================================================= */
+    :host {
+      --rail-w: 116px;
+      --ticket-w: 438px;
+      --top-h: 54px;
+      --fkey-h: 46px;
+      --till-ink: #0f172a;
+      --till-ink-2: #1e293b;
+      display: block;
+      height: 100vh;
+      overflow: hidden;
+      background: #eef1f6;
     }
 
-    /* ---------- LEFT: catalog ---------- */
-    .pos-left { display: flex; flex-direction: column; gap: 0.65rem; min-height: 0; }
+    .till { display: flex; flex-direction: column; height: 100vh; }
 
-    .pos-toolbar {
+    /* ---------------- top status bar ---------------- */
+    .till-top {
+      flex: 0 0 var(--top-h);
       display: flex;
+      align-items: center;
       gap: 0.5rem;
+      padding: 0 0.65rem;
+      background: #fff;
+      border-bottom: 1px solid var(--c-border);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
     }
-    .pos-toolbar select,
-    .pos-toolbar .search {
-      padding: 0.55rem 0.85rem;
-      border: 1px solid var(--c-border-strong);
-      border-radius: var(--radius-md);
-      font-size: 0.9rem;
-      background: var(--c-surface);
-      color: var(--c-text);
-      font-family: inherit;
-      transition: border-color var(--t-fast), box-shadow var(--t-fast);
-      &:focus { outline: none; border-color: var(--c-primary); box-shadow: var(--shadow-focus); }
+    .brand { display: flex; align-items: center; gap: 0.5rem; padding-right: 0.4rem; }
+    .brand-mark {
+      width: 32px; height: 32px;
+      display: grid; place-items: center;
+      border-radius: 9px;
+      background: linear-gradient(135deg, var(--c-primary), var(--c-primary-active));
+      color: #fff; font-weight: 800; font-size: 0.8rem; letter-spacing: -0.02em;
     }
-    .branch-select { font-weight: 600; min-width: 200px; }
-    .search { flex: 1; }
+    .brand-text {
+      display: flex; flex-direction: column; line-height: 1.15;
+      strong { font-size: 0.9rem; }
+      small { font-size: 0.63rem; color: var(--c-text-muted); text-transform: uppercase; letter-spacing: 0.07em; }
+    }
 
-    .category-chips {
-      display: flex;
-      gap: 0.4rem;
-      overflow-x: auto;
-      padding: 0.25rem 0;
-      scrollbar-width: thin;
-    }
-    .chip {
-      background: var(--c-surface);
+    .top-pill {
+      display: inline-flex; align-items: center; gap: 0.35rem;
+      height: 34px; padding: 0 0.6rem;
       border: 1px solid var(--c-border);
-      color: var(--c-text-muted);
-      padding: 0.4rem 0.85rem;
-      border-radius: var(--radius-pill);
-      font-size: 0.82rem;
-      font-weight: 500;
+      border-radius: 9px;
+      background: var(--c-surface-alt);
+      font-size: 0.83rem; font-weight: 600;
       cursor: pointer;
-      white-space: nowrap;
+      &.static { cursor: default; }
+      &:focus-within { border-color: var(--c-primary); }
+      select {
+        border: none; background: none; outline: none;
+        font: inherit; color: var(--c-text); cursor: pointer; max-width: 150px;
+      }
+      .tp-ico { font-size: 0.85rem; }
+    }
+
+    .top-stat {
+      display: flex; align-items: center; gap: 0.4rem;
+      height: 34px; padding: 0 0.7rem;
+      border-radius: 9px; background: var(--c-success-soft);
+      .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c-success); }
+      .ts-text { display: flex; flex-direction: column; line-height: 1.15; }
+      strong { font-size: 0.78rem; color: var(--c-success-fg); }
+      small { font-size: 0.63rem; color: var(--c-success-fg); opacity: 0.8; }
+    }
+
+    .top-clock {
+      display: flex; flex-direction: column; align-items: flex-end;
+      line-height: 1.15; margin-left: auto; padding-right: 0.3rem;
+      strong { font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+      small { font-size: 0.63rem; color: var(--c-text-muted); }
+    }
+    .sup-chip {
+      font-size: 0.7rem; font-weight: 700;
+      padding: 0.25rem 0.5rem; border-radius: var(--radius-pill);
+      background: var(--c-warning-soft); color: var(--c-warning-fg);
+    }
+    .exit-btn {
+      width: 34px; height: 34px;
+      display: grid; place-items: center;
+      border: 1px solid var(--c-border); border-radius: 9px;
+      background: var(--c-surface);
+      color: var(--c-text-muted); text-decoration: none;
+      font-size: 1rem;
+      &:hover { background: var(--c-danger-soft); color: var(--c-danger); border-color: var(--c-danger-border); }
+    }
+
+    /* ---------------- body: rail | catalog | ticket ---------------- */
+    .till-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--ticket-w);
+    }
+
+    /* ---- action rail ---- */
+    .rail {
+      background: linear-gradient(180deg, var(--till-ink) 0%, var(--till-ink-2) 100%);
+      display: flex; flex-direction: column;
+      padding: 0.5rem 0.4rem;
+      gap: 0.2rem;
+      overflow-y: auto;
+    }
+    .rail-spacer { flex: 1; }
+    .rail-btn {
+      position: relative;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 0.15rem;
+      padding: 0.6rem 0.25rem;
+      border: none; border-radius: 10px;
+      background: none;
+      color: #cbd5e1;
+      font: inherit; font-size: 0.72rem; font-weight: 600;
+      text-decoration: none; cursor: pointer;
+      transition: background var(--t-fast), color var(--t-fast);
+
+      .r-ico { font-size: 1.15rem; line-height: 1; }
+      .r-text { text-align: center; line-height: 1.1; }
+      kbd {
+        font-size: 0.55rem; font-family: var(--font-mono);
+        color: #64748b; background: rgba(255,255,255,0.06);
+        padding: 0 0.25rem; border-radius: 3px;
+      }
+      &:hover:not(:disabled) { background: rgba(255,255,255,0.07); color: #fff; }
+      &.active, &.primary { background: var(--c-primary); color: #fff; kbd { color: #c7d2fe; } }
+      &.primary:hover { background: var(--c-primary-hover); }
+      &:disabled { opacity: 0.35; cursor: not-allowed; }
+      &.muted-btn { color: #64748b; }
+    }
+    .r-badge {
+      position: absolute; top: 5px; right: 12px;
+      min-width: 16px; height: 16px; padding: 0 4px;
+      display: grid; place-items: center;
+      border-radius: var(--radius-pill);
+      background: var(--c-accent); color: #fff;
+      font-size: 0.6rem; font-weight: 800;
+    }
+
+    /* ---- catalog ---- */
+    .catalog { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+    .mode-strip {
+      flex: 0 0 auto;
+      display: flex; align-items: center; gap: 0.4rem;
+      padding: 0.5rem 0.65rem;
+      background: #fff;
+      border-bottom: 1px solid var(--c-border);
+    }
+    .mode-btn {
+      display: inline-flex; align-items: center; gap: 0.4rem;
+      padding: 0.5rem 0.95rem;
+      border: 1px solid var(--c-border);
+      border-radius: 9px;
+      background: var(--c-surface-alt);
+      font: inherit; font-size: 0.86rem; font-weight: 650;
+      color: var(--c-text-muted); cursor: pointer;
       transition: all var(--t-fast);
-      &:hover { background: var(--c-surface-hover); color: var(--c-text); border-color: var(--c-border-strong); }
-      &.active {
-        background: var(--c-primary);
-        color: #fff;
-        border-color: var(--c-primary);
-        box-shadow: 0 4px 10px rgba(79, 70, 229, 0.25);
+      &:hover:not(:disabled) { border-color: var(--c-border-strong); color: var(--c-text); }
+      &.on {
+        background: var(--c-primary); border-color: var(--c-primary); color: #fff;
+        box-shadow: 0 3px 10px rgba(79, 70, 229, 0.3);
+      }
+      &:disabled { opacity: 0.55; cursor: default; }
+    }
+    .mode-note { font-size: 0.72rem; color: var(--c-text-subtle); margin-left: 0.3rem; }
+    .table-pick {
+      display: inline-flex; align-items: center; gap: 0.4rem;
+      margin-left: auto; font-size: 0.8rem; color: var(--c-text-muted);
+      select {
+        padding: 0.4rem 0.5rem; border: 1px solid var(--c-border);
+        border-radius: 8px; font: inherit; background: var(--c-surface);
       }
     }
 
-    .product-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-      gap: 0.65rem;
-      overflow-y: auto;
-      padding-right: 0.25rem;
-      align-content: start;
-    }
-    .product-tile {
-      background: var(--c-surface);
-      border: 1px solid var(--c-border);
-      border-radius: var(--radius-lg);
-      padding: 0;
-      text-align: left;
-      cursor: pointer;
-      transition: all var(--t-fast);
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      box-shadow: var(--shadow-xs);
-      font-family: inherit;
+    .cat-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 186px minmax(0, 1fr); }
 
+    /* category rail */
+    .cat-rail {
+      background: #fff;
+      border-right: 1px solid var(--c-border);
+      padding: 0.5rem 0.4rem;
+      overflow-y: auto;
+      display: flex; flex-direction: column; gap: 0.15rem;
+    }
+    .cr-btn {
+      display: flex; align-items: center; gap: 0.5rem;
+      padding: 0.6rem 0.6rem;
+      border: 1px solid transparent; border-radius: 9px;
+      background: none; cursor: pointer;
+      font: inherit; font-size: 0.83rem; font-weight: 600;
+      color: var(--c-text-muted); text-align: left;
+      transition: all var(--t-fast);
+
+      .cr-ico { font-size: 1rem; flex: 0 0 auto; }
+      .cr-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .cr-n {
+        font-size: 0.66rem; font-weight: 800; font-variant-numeric: tabular-nums;
+        color: var(--c-text-subtle); background: var(--c-surface-hover);
+        padding: 0.05rem 0.35rem; border-radius: var(--radius-pill);
+      }
+      &:hover { background: var(--c-surface-alt); color: var(--c-text); }
+      &.on {
+        background: var(--c-primary-soft); border-color: var(--c-primary-soft-strong);
+        color: var(--c-primary-active);
+        .cr-n { background: var(--c-primary); color: #fff; }
+      }
+    }
+
+    .cat-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0.6rem 0.65rem 0; }
+
+    .search-row { display: flex; gap: 0.5rem; flex: 0 0 auto; margin-bottom: 0.6rem; }
+    .search-wrap {
+      flex: 1;
+      display: flex; align-items: center; gap: 0.55rem;
+      padding: 0 0.6rem 0 0.85rem;
+      background: #fff;
+      border: 1.5px solid var(--c-border);
+      border-radius: 10px;
+      transition: border-color var(--t-fast), box-shadow var(--t-fast);
+      &:focus-within { border-color: var(--c-primary); box-shadow: var(--shadow-focus); }
+      .s-ico { font-size: 0.95rem; opacity: 0.55; }
+      .search {
+        flex: 1; min-width: 0;
+        border: none; background: none; outline: none;
+        font: inherit; font-size: 0.95rem; padding: 0.65rem 0;
+        &::placeholder { color: var(--c-text-subtle); }
+        &::-webkit-search-cancel-button { display: none; }
+      }
+      .s-clear {
+        border: none; background: none; cursor: pointer;
+        font-size: 1.2rem; line-height: 1; color: var(--c-text-subtle);
+        &:hover { color: var(--c-text); }
+      }
+      .scan-badge {
+        display: flex; align-items: center;
+        padding-left: 0.5rem; border-left: 1px solid var(--c-border);
+        svg { width: 22px; height: 15px; fill: var(--c-text-subtle); }
+      }
+    }
+    .view-toggle {
+      display: flex; background: #fff;
+      border: 1px solid var(--c-border); border-radius: 10px; overflow: hidden;
+      button {
+        width: 42px; border: none; background: none; cursor: pointer;
+        display: grid; place-items: center;
+        color: var(--c-text-subtle);
+        svg { width: 15px; height: 15px; fill: currentColor; }
+        &.on { background: var(--c-primary); color: #fff; }
+      }
+    }
+
+    /* product grid */
+    .product-grid {
+      flex: 1; min-height: 0;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+      grid-auto-rows: max-content;
+      gap: 0.6rem;
+      overflow-y: auto;
+      padding-bottom: 0.7rem;
+    }
+    .tile {
+      position: relative;
+      background: #fff;
+      border: 1px solid var(--c-border);
+      border-radius: 12px;
+      padding: 0; text-align: left; cursor: pointer;
+      display: flex; flex-direction: column; overflow: hidden;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+      font-family: inherit;
+      transition: transform var(--t-fast), box-shadow var(--t-fast), border-color var(--t-fast);
       &:hover:not(:disabled) {
-        transform: translateY(-2px);
-        box-shadow: var(--shadow-md);
+        transform: translateY(-3px);
+        box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
         border-color: var(--c-primary-soft-strong);
       }
-      &:active:not(:disabled) { transform: translateY(-1px); }
-      &:disabled { opacity: 0.45; cursor: not-allowed; }
+      &:active:not(:disabled) { transform: translateY(0) scale(0.98); }
+      &:disabled { cursor: not-allowed; }
+      &:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 2px; }
     }
-    .tile-thumb {
-      height: 60px;
-      display: grid;
-      place-items: center;
-      color: #fff;
-      font-weight: 700;
-      font-size: 1.6rem;
-      letter-spacing: -0.02em;
+    .tile-media {
+      position: relative; aspect-ratio: 4 / 3;
+      background: var(--c-surface-hover); overflow: hidden;
+      img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .tile-initial {
+        width: 100%; height: 100%; display: grid; place-items: center;
+        color: #fff; font-weight: 800; font-size: 1.6rem;
+      }
     }
-    .tile-body {
-      padding: 0.55rem 0.7rem 0.25rem;
-      min-height: 50px;
+    /* "86" is kitchen shorthand for sold out; the tile stays visible so staff can see
+       what they can't sell rather than the item silently vanishing. */
+    .tile-flag {
+      position: absolute; inset: 0; display: grid; place-items: center;
+      background: rgba(15, 23, 42, 0.55);
+      color: #fff; font-weight: 800; font-size: 1.05rem; letter-spacing: 0.08em;
     }
-    .product-name {
-      font-weight: 600;
-      font-size: 0.875rem;
-      color: var(--c-text);
-      line-height: 1.25;
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
+    .tile-body { padding: 0.5rem 0.6rem 0.6rem; }
+    .tile-name {
+      font-weight: 640; font-size: 0.83rem; line-height: 1.25; color: var(--c-text);
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      min-height: 2.05em;
     }
-    .product-sku { font-size: 0.68rem; color: var(--c-text-subtle); margin-top: 2px; }
-    .product-price {
-      font-family: var(--font-mono);
-      color: var(--c-primary-active);
-      font-weight: 700;
-      font-size: 0.95rem;
-      padding: 0.35rem 0.7rem 0.55rem;
-      background: linear-gradient(180deg, transparent, var(--c-primary-soft));
-      .ccy { font-size: 0.7rem; opacity: 0.7; }
+    .tile-price {
+      margin-top: 0.2rem;
+      font-weight: 800; font-size: 0.9rem; color: var(--c-primary-active);
+      font-variant-numeric: tabular-nums;
     }
+    .tile-rule {
+      font-size: 0.64rem; color: var(--c-accent-fg);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      s { opacity: 0.7; margin-right: 0.25rem; }
+    }
+    .tile.unavailable .tile-name, .tile.unavailable .tile-price { color: var(--c-text-subtle); }
+
+    .tile.skeleton {
+      height: 178px; border-color: var(--c-divider);
+      background: linear-gradient(100deg, #f1f5f9 30%, #e2e8f0 50%, #f1f5f9 70%);
+      background-size: 220% 100%;
+      animation: shimmer 1.3s linear infinite;
+      pointer-events: none;
+    }
+    @keyframes shimmer { from { background-position: 180% 0; } to { background-position: -80% 0; } }
+
+    /* product list view */
+    .product-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 0.7rem; display: flex; flex-direction: column; gap: 0.3rem; }
+    .plist-row {
+      display: flex; align-items: center; gap: 0.7rem;
+      padding: 0.45rem 0.6rem;
+      background: #fff; border: 1px solid var(--c-border); border-radius: 10px;
+      cursor: pointer; font: inherit; text-align: left;
+      &:hover:not(:disabled) { border-color: var(--c-primary-soft-strong); background: var(--c-surface-alt); }
+      &:disabled { opacity: 0.6; cursor: not-allowed; }
+    }
+    .pl-thumb {
+      width: 38px; height: 38px; border-radius: 8px; overflow: hidden; flex: 0 0 auto;
+      img { width: 100%; height: 100%; object-fit: cover; }
+      .tile-initial { width: 100%; height: 100%; display: grid; place-items: center; color: #fff; font-weight: 800; }
+    }
+    .pl-name { flex: 1; min-width: 0; display: flex; flex-direction: column;
+      strong { font-size: 0.87rem; font-weight: 600; }
+      small { font-size: 0.68rem; color: var(--c-text-subtle); }
+    }
+    .pl-86 { font-size: 0.65rem; font-weight: 800; color: var(--c-danger); }
+    .pl-price { font-weight: 700; color: var(--c-primary-active); }
 
     .empty-grid {
       grid-column: 1 / -1;
-      text-align: center;
-      padding: 2.5rem 1rem;
-      color: var(--c-text-subtle);
-    }
-    .empty-icon { font-size: 2.5rem; opacity: 0.55; margin-bottom: 0.4rem; }
-
-    /* ---------- RIGHT: order panel ---------- */
-    .pos-right { display: flex; flex-direction: column; min-height: 0; }
-
-    .open-form {
-      padding: 1.5rem;
-      h2 { margin: 0 0 0.25rem; font-size: 1.25rem; }
-      .field { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 1rem; }
-      label { font-size: 0.74rem; font-weight: 600; color: var(--c-text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
-      select, input {
-        padding: 0.6rem 0.85rem;
-        border: 1px solid var(--c-border-strong);
-        border-radius: var(--radius-md);
-        font-size: 0.92rem;
-        font-family: inherit;
-        &:focus { outline: none; border-color: var(--c-primary); box-shadow: var(--shadow-focus); }
-      }
-    }
-    .type-picker {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 0.5rem;
-    }
-    .type-card {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 2px;
-      padding: 0.85rem 0.5rem 0.65rem;
-      background: var(--c-surface);
-      border: 2px solid var(--c-border);
-      border-radius: var(--radius-md);
-      cursor: pointer;
-      font-family: inherit;
-      transition: all var(--t-fast);
-      .ico { font-size: 1.5rem; }
-      .title { font-weight: 600; font-size: 0.88rem; color: var(--c-text); }
-      .small { font-size: 0.7rem; }
-      &:hover { border-color: var(--c-border-strong); transform: translateY(-1px); }
-      &.selected {
-        border-color: var(--c-primary);
-        background: var(--c-primary-soft);
-        .title { color: var(--c-primary-active); }
-      }
-    }
-    .customer-found {
-      display: flex;
-      align-items: center;
-      gap: 0.65rem;
-      padding: 0.55rem 0.75rem;
-      background: var(--c-primary-soft);
-      border: 1px dashed var(--c-primary-soft-strong);
-      border-radius: var(--radius-md);
-      margin-top: 0.35rem;
-    }
-    .customer-avatar {
-      width: 36px; height: 36px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, #6366f1, #4f46e5);
-      color: #fff;
-      display: grid;
-      place-items: center;
-      font-weight: 700;
-      font-size: 0.9rem;
+      display: flex; flex-direction: column; align-items: center; gap: 0.2rem;
+      padding: 3rem 1rem; color: var(--c-text-subtle);
+      .empty-icon { font-size: 2.4rem; opacity: 0.6; }
+      p { margin: 0; }
     }
 
-    .order-panel {
-      background: var(--c-surface);
-      border: 1px solid var(--c-border);
-      border-radius: var(--radius-lg);
-      display: flex;
-      flex-direction: column;
-      height: 100%;
-      min-height: 0;
-      box-shadow: var(--shadow-sm);
-      overflow: hidden;
-    }
-
-    .order-header {
-      padding: 0.85rem 1rem;
-      border-bottom: 1px solid var(--c-divider);
-      background: linear-gradient(135deg, var(--c-primary-soft) 0%, var(--c-surface) 100%);
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 0.4rem;
-      align-items: center;
-      flex-shrink: 0;
-    }
-    .order-head-main {
-      grid-column: 1 / -1;
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-    }
-    .order-head-meta {
-      grid-column: 1 / -1;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.35rem;
-    }
-    .order-type-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.35rem;
-      padding: 0.3rem 0.7rem;
-      border-radius: var(--radius-md);
-      font-weight: 700;
-      font-size: 0.88rem;
-      letter-spacing: -0.01em;
+    /* ---------------- ticket ---------------- */
+    .ticket {
       background: #fff;
-      color: var(--c-text);
-      border: 1px solid var(--c-border);
-      &.dine-in   { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
-      &.takeaway  { background: #fef3c7; color: #92400e; border-color: #fde68a; }
-      &.delivery  { background: #fee2e2; color: #991b1b; border-color: #fecaca; }
-    }
-    .order-num {
-      font-size: 0.82rem;
-      color: var(--c-text-muted);
-      font-weight: 500;
-      padding: 0.2rem 0.5rem;
-      background: var(--c-surface);
-      border-radius: var(--radius-sm);
-      border: 1px dashed var(--c-border-strong);
-    }
-    .meta-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.3rem;
-      padding: 0.2rem 0.55rem;
-      border-radius: var(--radius-pill);
-      font-size: 0.74rem;
-      font-weight: 500;
-      background: var(--c-surface);
-      color: var(--c-text);
-      border: 1px solid var(--c-border);
-      &.customer { background: var(--c-primary-soft); color: var(--c-primary-active); border-color: transparent; }
-      &.walk-in  { color: var(--c-text-muted); font-style: italic; }
+      border-left: 1px solid var(--c-border);
+      display: flex; flex-direction: column;
+      min-height: 0;
+      box-shadow: -2px 0 10px rgba(15, 23, 42, 0.04);
     }
 
-    .order-lines {
-      flex: 1;
-      overflow-y: auto;
-      padding: 0.4rem 0;
-      min-height: 60px;
-    }
-    .order-line {
-      padding: 0.65rem 1rem;
+    .tk-customer {
+      flex: 0 0 auto;
+      display: flex; align-items: center; gap: 0.6rem;
+      padding: 0.7rem 0.85rem;
       border-bottom: 1px solid var(--c-divider);
-      transition: background var(--t-fast);
-      &:hover { background: var(--c-surface-alt); }
+      background: linear-gradient(135deg, var(--c-primary-soft) 0%, #fff 100%);
     }
-    .line-main { display: flex; justify-content: space-between; gap: 0.5rem; align-items: flex-start; }
-    .line-mods { font-size: 0.78rem; color: var(--c-text-muted); }
-    .mono { font-family: var(--font-mono); }
-    .empty {
-      padding: 1.5rem 1rem;
-      text-align: center;
-      color: var(--c-text-subtle);
-      font-size: 0.88rem;
+    .tkc-avatar {
+      width: 34px; height: 34px; border-radius: 50%;
+      display: grid; place-items: center;
+      background: var(--c-primary); color: #fff; font-weight: 700; font-size: 0.85rem;
     }
-
-    .order-totals {
-      padding: 0.75rem 1rem;
-      border-top: 1px solid var(--c-divider);
-      background: var(--c-surface-alt);
-      flex-shrink: 0;
+    .tkc-text {
+      display: flex; flex-direction: column; line-height: 1.2; min-width: 0;
+      small { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--c-text-muted); }
+      strong { font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     }
-    .order-totals .row {
-      display: flex;
-      justify-content: space-between;
-      padding: 0.18rem 0;
-      font-size: 0.88rem;
-      color: var(--c-text-muted);
-    }
-    .order-totals .row .mono { color: var(--c-text); }
-    .order-totals .total {
-      font-weight: 700;
-      border-top: 1px dashed var(--c-border-strong);
-      padding-top: 0.45rem;
-      margin-top: 0.35rem;
-      color: var(--c-text-strong);
-      font-size: 0.95rem;
-      .mono { color: var(--c-primary-active); font-size: 1.05rem; }
+    .tkc-change {
+      padding: 0.35rem 0.7rem;
+      border: 1px solid var(--c-primary-soft-strong); border-radius: 8px;
+      background: #fff; color: var(--c-primary); font: inherit; font-size: 0.78rem; font-weight: 700;
+      cursor: pointer;
+      &:hover { background: var(--c-primary-soft); }
     }
 
-    .discount-bar {
-      display: flex;
-      gap: 0.4rem;
-      padding: 0.65rem 1rem;
-      border-top: 1px solid var(--c-divider);
-      flex-wrap: wrap;
-      align-items: center;
-      flex-shrink: 0;
+    .tk-meta {
+      flex: 0 0 auto;
+      display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;
+      padding: 0.5rem 0.85rem;
+      border-bottom: 1px solid var(--c-divider);
     }
-    .split-helper { font-size: 0.75rem; margin-left: auto; }
+    .tkm-chip {
+      font-size: 0.7rem; font-weight: 700;
+      padding: 0.15rem 0.5rem; border-radius: var(--radius-pill);
+      background: var(--c-surface-alt); border: 1px solid var(--c-border); color: var(--c-text-muted);
+    }
+    .tkm-chip.credit {
+      background: var(--c-warning-soft); border-color: var(--c-warning);
+      color: var(--c-warning-fg); font-weight: 700;
+    }
+    .tkm-spacer { flex: 1; }
 
-    .quick-cash {
+    .tk-lines { flex: 1; min-height: 0; overflow-y: auto; }
+    .tkl-head, .tkl-row {
       display: grid;
-      grid-template-columns: repeat(5, 1fr);
+      grid-template-columns: 1.3rem minmax(0, 1fr) 4.9rem 3.4rem 4.3rem 1.5rem;
       gap: 0.35rem;
-      padding: 0.65rem 1rem 0;
-      flex-shrink: 0;
+      align-items: center;
+      padding: 0.5rem 0.7rem;
     }
+    .tkl-head {
+      position: sticky; top: 0; z-index: 1;
+      background: var(--c-surface-alt);
+      border-bottom: 1px solid var(--c-border);
+      font-size: 0.63rem; font-weight: 800; letter-spacing: 0.06em;
+      text-transform: uppercase; color: var(--c-text-muted);
+      .c { text-align: center; } .r { text-align: right; }
+    }
+    .tkl-row {
+      border-bottom: 1px solid var(--c-divider);
+      &:hover { background: var(--c-surface-alt); }
+      &.busy { opacity: 0.5; pointer-events: none; }
+      .r { text-align: right; }
+      .strong { font-weight: 700; }
+    }
+    .tkl-n {
+      width: 1.35rem; height: 1.35rem; border-radius: 6px;
+      display: grid; place-items: center;
+      background: var(--c-primary-soft); color: var(--c-primary-active);
+      font-size: 0.68rem; font-weight: 800;
+    }
+    .tkl-item {
+      display: flex; flex-direction: column; min-width: 0;
+      strong { font-size: 0.84rem; font-weight: 600; line-height: 1.2; }
+    }
+    .tkl-mods { font-size: 0.68rem; color: var(--c-text-muted); }
+    .tkl-qty {
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid var(--c-border); border-radius: var(--radius-pill);
+      overflow: hidden; background: #fff;
+      button {
+        width: 1.55rem; height: 1.55rem;
+        border: none; background: none; cursor: pointer;
+        font-size: 0.95rem; font-weight: 800; line-height: 1; color: var(--c-text-muted);
+        &:hover:not(:disabled) { background: var(--c-primary-soft); color: var(--c-primary-active); }
+        &:disabled { opacity: 0.4; }
+      }
+      b { min-width: 1.5rem; text-align: center; font-variant-numeric: tabular-nums; font-size: 0.85rem; }
+      &.static { border-color: transparent; }
+    }
+    /* The price cell is the override control — one less button crowding the row. */
+    .price-btn {
+      border: none; background: none; padding: 0; cursor: pointer;
+      font: inherit; font-family: var(--font-mono); color: var(--c-text);
+      border-bottom: 1px dashed var(--c-border-strong);
+      &:hover { color: var(--c-primary); border-bottom-color: var(--c-primary); }
+    }
+
+    .tkl-x {
+      display: flex; gap: 0.1rem; justify-content: flex-end;
+      button {
+        width: 1.4rem; height: 1.4rem;
+        border: none; border-radius: 5px; background: none; cursor: pointer;
+        color: var(--c-text-subtle); font-size: 0.85rem;
+        &:hover { background: var(--c-surface-hover); color: var(--c-text); }
+        &.danger:hover { background: var(--c-danger-soft); color: var(--c-danger); }
+      }
+    }
+
+    .tk-empty {
+      display: flex; flex-direction: column; align-items: center; gap: 0.3rem;
+      padding: 2.5rem 1.2rem; text-align: center;
+      .tke-ico { font-size: 2rem; opacity: 0.6; }
+      p { margin: 0; }
+      &.small-pad { padding: 1.8rem 1rem; }
+    }
+
+    .tk-quick {
+      flex: 0 0 auto;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+      gap: 0.3rem;
+      padding: 0.5rem 0.85rem;
+      border-top: 1px solid var(--c-divider);
+    }
+    .qbtn {
+      display: flex; flex-direction: column; align-items: center; gap: 0.1rem;
+      padding: 0.4rem 0.2rem;
+      border: 1px solid var(--c-border); border-radius: 9px;
+      background: var(--c-surface-alt); cursor: pointer;
+      font: inherit; font-size: 0.7rem; font-weight: 650; color: var(--c-text-muted);
+      span { font-size: 0.95rem; }
+      &:hover:not(:disabled) { border-color: var(--c-primary); color: var(--c-primary-active); background: var(--c-primary-soft); }
+      &.danger:hover:not(:disabled) { border-color: var(--c-danger-border); color: var(--c-danger); background: var(--c-danger-soft); }
+      &:disabled { opacity: 0.45; cursor: not-allowed; }
+    }
+
+    .tk-totals {
+      flex: 0 0 auto;
+      padding: 0.6rem 0.85rem;
+      border-top: 1px solid var(--c-border);
+      background: var(--c-surface-alt);
+    }
+    .ttl-row {
+      display: flex; justify-content: space-between;
+      padding: 0.13rem 0;
+      font-size: 0.84rem; color: var(--c-text-muted);
+      .mono { color: var(--c-text); font-weight: 600; }
+      &.neg .mono { color: var(--c-danger); }
+      &.due { font-weight: 700; color: var(--c-warning-fg); .mono { color: var(--c-warning-fg); } }
+    }
+    /* The one number the cashier and the customer both read. */
+    .ttl-grand {
+      display: flex; align-items: baseline; justify-content: space-between;
+      margin-top: 0.35rem; padding-top: 0.45rem;
+      border-top: 2px dashed var(--c-border-strong);
+      span { font-size: 1rem; font-weight: 800; }
+      strong {
+        font-size: 1.65rem; font-weight: 800; letter-spacing: -0.02em;
+        color: var(--c-text-strong); font-variant-numeric: tabular-nums;
+      }
+    }
+    .ttl-change {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-top: 0.4rem; padding: 0.4rem 0.6rem;
+      border-radius: 8px; background: var(--c-success-soft); color: var(--c-success-fg);
+      font-size: 0.8rem; font-weight: 700;
+      strong { font-size: 1.05rem; }
+    }
+
+    /* Exact-amount finalise. Deliberately big and thumb-sized — this is the button a
+       cashier hits hundreds of times a day. */
+    .quick-tender {
+      flex: 0 0 auto;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem;
+      padding: 0.6rem 0.85rem 0;
+    }
+    .qt {
+      display: flex; align-items: center; justify-content: center; gap: 0.5rem;
+      padding: 0.65rem 0.4rem;
+      border: 1.5px solid var(--c-border); border-radius: 11px;
+      background: var(--c-surface); cursor: pointer;
+      font: inherit; color: var(--c-text);
+      transition: border-color var(--t-fast), background var(--t-fast), transform var(--t-fast);
+
+      .qt-ico { font-size: 1.25rem; }
+      .qt-text { display: flex; flex-direction: column; line-height: 1.15; }
+      strong { font-size: 0.9rem; }
+      small { font-size: 0.75rem; color: var(--c-text-muted); font-variant-numeric: tabular-nums; }
+
+      &:active:not(:disabled) { transform: translateY(1px); }
+      &:disabled { opacity: 0.5; cursor: not-allowed; }
+    }
+    .qt-cash:hover:not(:disabled) {
+      border-color: var(--c-success); background: var(--c-success-soft);
+      strong, small { color: var(--c-success-fg); }
+    }
+    .qt-card:hover:not(:disabled) {
+      border-color: var(--c-primary); background: var(--c-primary-soft);
+      strong, small { color: var(--c-primary-active); }
+    }
+
+    .tk-actions {
+      flex: 0 0 auto;
+      display: grid; grid-template-columns: 74px 74px minmax(0, 1fr);
+      gap: 0.4rem;
+      padding: 0.6rem 0.85rem 0.75rem;
+      border-top: 1px solid var(--c-divider);
+
+      /* A closed ticket only has Print + New sale. */
+      &.closed { grid-template-columns: 74px minmax(0, 1fr); }
+    }
+    .act-sm {
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.1rem;
+      border: 1px solid var(--c-border); border-radius: 11px;
+      background: var(--c-surface-alt); cursor: pointer;
+      font: inherit; color: var(--c-text-muted);
+      span { font-size: 1.1rem; }
+      small { font-size: 0.68rem; font-weight: 700; }
+      &:hover:not(:disabled) { border-color: var(--c-primary); color: var(--c-primary-active); }
+      &:disabled { opacity: 0.45; cursor: not-allowed; }
+    }
+    /* Pay is the loudest control on the screen, and green the way every till is. */
+    .act-pay {
+      display: flex; align-items: center; justify-content: center; gap: 0.5rem;
+      border: none; border-radius: 11px;
+      background: linear-gradient(135deg, #16a34a, #15803d);
+      color: #fff; cursor: pointer;
+      font: inherit; font-size: 1.05rem; font-weight: 800;
+      box-shadow: 0 6px 16px rgba(21, 128, 61, 0.32);
+      transition: filter var(--t-fast), transform var(--t-fast);
+      .ap-ico { font-size: 1.2rem; }
+      kbd {
+        font-size: 0.6rem; font-family: var(--font-mono);
+        background: rgba(255,255,255,0.2); padding: 0.1rem 0.3rem; border-radius: 4px;
+      }
+      &:hover:not(:disabled) { filter: brightness(1.06); }
+      &:active:not(:disabled) { transform: translateY(1px); }
+      &:disabled { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
+      &.done { background: linear-gradient(135deg, var(--c-primary), var(--c-primary-active)); box-shadow: none; font-size: 0.9rem; }
+    }
+
+    /* ---------------- function-key footer ---------------- */
+    .fkeys {
+      flex: 0 0 var(--fkey-h);
+      display: flex; align-items: center; gap: 0.35rem;
+      padding: 0 0.6rem;
+      background: #fff;
+      border-top: 1px solid var(--c-border);
+
+      button {
+        display: inline-flex; align-items: center; gap: 0.35rem;
+        padding: 0.4rem 0.7rem;
+        border: 1px solid var(--c-border); border-radius: 8px;
+        background: var(--c-surface-alt); cursor: pointer;
+        font: inherit; font-size: 0.78rem; font-weight: 650; color: var(--c-text-muted);
+        &:hover:not(:disabled) { border-color: var(--c-primary); color: var(--c-primary-active); }
+        &:disabled { opacity: 0.4; cursor: not-allowed; }
+        &.danger:hover:not(:disabled) { border-color: var(--c-danger-border); color: var(--c-danger); background: var(--c-danger-soft); }
+      }
+      kbd {
+        font-family: var(--font-mono); font-size: 0.62rem; font-weight: 700;
+        background: var(--c-surface-hover); color: var(--c-text-subtle);
+        padding: 0.05rem 0.3rem; border-radius: 4px;
+      }
+    }
+    .fk-spacer { flex: 1; }
+    .fk-total { font-size: 0.82rem; color: var(--c-text-muted); margin-right: 0.4rem; }
+
+    /* ---------------- payment sheet ---------------- */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 200;
+      background: rgba(15, 23, 42, 0.55);
+      display: grid; place-items: center;
+      padding: 1rem;
+      animation: fade-in 0.12s ease-out;
+    }
+    .pay-sheet {
+      width: min(760px, 96vw);
+      background: #fff; border-radius: 16px; overflow: hidden;
+      box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
+      animation: pop 0.14s ease-out;
+    }
+    .ps-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0.9rem 1.1rem;
+      background: linear-gradient(135deg, var(--c-primary), var(--c-primary-active));
+      color: #fff;
+      small { display: block; font-size: 0.68rem; opacity: 0.8; text-transform: uppercase; letter-spacing: 0.08em; }
+      strong { font-size: 1.7rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+    }
+    .ps-x {
+      width: 32px; height: 32px; border-radius: 8px;
+      border: none; background: rgba(255,255,255,0.16); color: #fff;
+      font-size: 1.2rem; cursor: pointer;
+      &:hover { background: rgba(255,255,255,0.28); }
+    }
+    .ps-body { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 1rem; padding: 1rem 1.1rem 1.2rem; }
+    .ps-left { display: flex; flex-direction: column; gap: 0.55rem; }
+    .ps-right {
+      display: flex; flex-direction: column; gap: 0.35rem;
+      padding: 0.85rem;
+      background: var(--c-surface-alt);
+      border: 1px solid var(--c-border); border-radius: 12px;
+      h3 { margin: 0 0 0.3rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--c-text-muted); }
+    }
+    .ps-line {
+      display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--c-text-muted);
+      .mono { color: var(--c-text); font-weight: 600; }
+      &.paid .mono { color: var(--c-success); }
+      &.total {
+        margin-top: 0.35rem; padding-top: 0.4rem;
+        border-top: 1px dashed var(--c-border-strong);
+        font-weight: 800; color: var(--c-text-strong);
+        .mono { font-size: 1.05rem; }
+      }
+    }
+    .ps-change {
+      margin-top: 0.4rem; padding: 0.45rem 0.6rem;
+      border-radius: 8px; background: var(--c-success-soft); color: var(--c-success-fg);
+      display: flex; justify-content: space-between; font-size: 0.8rem; font-weight: 700;
+    }
+    .btn-complete {
+      margin-top: auto;
+      background: linear-gradient(135deg, #16a34a, #15803d);
+      color: #fff; border: none; font-weight: 800; font-size: 0.95rem;
+      padding: 0.75rem; border-radius: 10px; cursor: pointer;
+      &:disabled { opacity: 0.45; cursor: not-allowed; }
+      &:hover:not(:disabled) { filter: brightness(1.06); }
+    }
+    .btn-take { padding: 0.7rem; font-weight: 700; }
+    .btn-credit {
+      background: var(--c-warning-soft);
+      border: 1px solid var(--c-warning);
+      color: var(--c-warning-fg);
+      font-weight: 700; padding: 0.65rem; border-radius: 10px; cursor: pointer;
+      &:hover { filter: brightness(0.98); }
+    }
+
+    .method-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.35rem; }
+    .method-tab {
+      display: flex; flex-direction: column; align-items: center; gap: 0.15rem;
+      padding: 0.5rem 0.2rem;
+      border: 1px solid var(--c-border); border-radius: 10px;
+      background: var(--c-surface); cursor: pointer;
+      font: inherit; font-size: 0.72rem; font-weight: 650; color: var(--c-text-muted);
+      .method-ico { font-size: 1.1rem; }
+      &.active { border-color: var(--c-primary); background: var(--c-primary-soft); color: var(--c-primary-active); }
+    }
+    .quick-cash { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.35rem; }
     .cash-key {
       padding: 0.55rem 0.3rem;
+      border: 1px solid var(--c-border-strong); border-radius: 9px;
       background: var(--c-surface);
-      border: 1px solid var(--c-border-strong);
-      border-radius: var(--radius-md);
-      font-family: var(--font-mono);
-      font-weight: 600;
-      font-size: 0.85rem;
-      color: var(--c-text);
-      cursor: pointer;
-      transition: all var(--t-fast);
-      &:hover {
-        background: var(--c-primary-soft);
-        border-color: var(--c-primary);
-        color: var(--c-primary-active);
-        transform: translateY(-1px);
-      }
-      &:active { transform: translateY(0); }
+      font-family: var(--font-mono); font-weight: 700; font-size: 0.85rem;
+      color: var(--c-text); cursor: pointer;
+      &:hover { background: var(--c-primary-soft); border-color: var(--c-primary); }
     }
     .cash-key-exact {
       background: linear-gradient(135deg, #f59e0b, #d97706);
-      color: #fff;
-      border-color: transparent;
-      font-family: inherit;
-      &:hover { filter: brightness(1.05); background: linear-gradient(135deg, #f59e0b, #d97706); color: #fff; border-color: transparent; }
+      color: #fff; border-color: transparent; font-family: inherit;
+      &:hover { filter: brightness(1.05); background: linear-gradient(135deg, #f59e0b, #d97706); }
     }
 
-    .payments-form {
-      padding: 0.65rem 1rem;
-      border-top: 1px solid var(--c-divider);
-      display: flex;
-      flex-direction: column;
-      gap: 0.45rem;
-      flex-shrink: 0;
+    .pay-amount {
+      display: flex; align-items: baseline; gap: 0.5rem;
+      padding: 0.55rem 0.8rem;
+      border: 1px solid var(--c-border); border-radius: 10px;
+      background: var(--c-surface-alt);
     }
-    .method-tabs {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 0.3rem;
+    .pa-label { font-size: 0.66rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--c-text-muted); }
+    .pa-value { margin-left: auto; font-size: 1.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .pa-change {
+      font-size: 0.7rem; font-weight: 800; color: var(--c-success-fg);
+      background: var(--c-success-soft); padding: 0.1rem 0.4rem; border-radius: var(--radius-pill);
     }
-    .method-tab {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 2px;
-      padding: 0.45rem 0.25rem;
-      border: 1px solid var(--c-border);
-      background: var(--c-surface);
-      border-radius: var(--radius-md);
-      font-size: 0.72rem;
-      font-weight: 500;
+
+    /* Tills are touchscreens, where a number input's spinners are unusable. */
+    .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.35rem; }
+    .kp {
+      padding: 0.7rem 0;
+      border: 1px solid var(--c-border-strong); border-radius: 10px;
+      background: var(--c-surface); color: var(--c-text-strong);
+      font-family: var(--font-mono); font-size: 1.15rem; font-weight: 700;
       cursor: pointer;
-      transition: all var(--t-fast);
-      color: var(--c-text-muted);
-      .method-ico { font-size: 1.1rem; }
-      &:hover { border-color: var(--c-border-strong); color: var(--c-text); }
-      &.active {
-        background: var(--c-primary);
-        color: #fff;
-        border-color: var(--c-primary);
-        box-shadow: 0 4px 10px rgba(79, 70, 229, 0.3);
+      &:hover { background: var(--c-primary-soft); border-color: var(--c-primary); }
+      &:active { transform: translateY(1px); background: var(--c-primary-soft-strong); }
+    }
+    .kp-fn { color: var(--c-danger); font-family: inherit; font-size: 0.95rem; }
+    .kp-wide { grid-column: 1 / -1; }
+
+    /* ---------------- generic modals ---------------- */
+    .modal {
+      width: min(560px, 96vw);
+      max-height: 86vh; overflow-y: auto;
+      background: #fff; border-radius: 14px; padding: 1.1rem 1.2rem 1.2rem;
+      box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
+      animation: pop 0.14s ease-out;
+      h2 { margin: 0 0 0.35rem; font-size: 1.05rem; }
+      .actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
+      .field { margin: 0.6rem 0; }
+      input {
+        padding: 0.6rem 0.8rem; border: 1px solid var(--c-border-strong);
+        border-radius: 9px; font: inherit;
+        &:focus { outline: none; border-color: var(--c-primary); box-shadow: var(--shadow-focus); }
       }
     }
-    .pay-input-row {
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 0.4rem;
+    .orders-modal { width: min(620px, 96vw); }
+    .mod-modal { width: min(600px, 96vw); }
+    .orders-head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 0.5rem;
+      .ps-x { background: var(--c-surface-hover); color: var(--c-text-muted); }
     }
-    .pay-input {
-      padding: 0.6rem 0.85rem;
-      border: 1px solid var(--c-border-strong);
-      border-radius: var(--radius-md);
-      font-size: 1.05rem;
-      font-weight: 600;
-      text-align: right;
-      letter-spacing: -0.01em;
-      font-family: var(--font-mono);
-      &:focus { outline: none; border-color: var(--c-primary); box-shadow: var(--shadow-focus); }
+    .orders-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--c-border); margin-bottom: 0.75rem; }
+    .otab {
+      display: inline-flex; align-items: center; gap: 0.4rem;
+      padding: 0.45rem 0.85rem; margin-bottom: -1px;
+      border: none; background: none; cursor: pointer;
+      font: inherit; font-size: 0.86rem; font-weight: 650; color: var(--c-text-muted);
+      border-bottom: 2px solid transparent;
+      .r-badge { position: static; background: var(--c-surface-hover); color: var(--c-text-muted); }
+      &.active {
+        color: var(--c-primary); border-bottom-color: var(--c-primary);
+        .r-badge { background: var(--c-primary); color: #fff; }
+      }
     }
-    .btn-pay { padding: 0 1rem; }
+    .orders-list { display: flex; flex-direction: column; gap: 0.4rem; max-height: 52vh; overflow-y: auto; }
+    .order-card {
+      display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+      width: 100%; text-align: left;
+      padding: 0.6rem 0.75rem;
+      border: 1px solid var(--c-border); border-radius: 10px;
+      background: #fff; cursor: pointer; font: inherit;
+      &:hover { border-color: var(--c-primary); background: var(--c-surface-alt); }
+    }
+    .oc-main { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
+    .oc-meta { font-size: 0.76rem; color: var(--c-text-muted); }
+    .oc-time { display: block; }
+    .oc-money { text-align: right; display: flex; flex-direction: column; gap: 0.1rem; }
+    .oc-due { font-size: 0.7rem; font-weight: 800; color: var(--c-warning-fg); }
+    .oc-paid { font-size: 0.7rem; font-weight: 800; color: var(--c-success); }
 
-    .actions {
-      display: flex;
-      gap: 0.5rem;
-      padding: 0.65rem 1rem 0.85rem;
-      border-top: 1px solid var(--c-divider);
-      flex-shrink: 0;
-    }
-    .actions .btn-close-order { flex: 1; font-weight: 600; }
-
-    .closed-banner {
-      padding: 1.1rem;
-      background: var(--c-success-soft);
-      color: var(--c-success-fg);
-      text-align: center;
-      font-weight: 600;
-      border-top: 1px solid var(--c-divider);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 0.6rem;
-    }
-
-    /* ---------- Modifier picker ---------- */
-    .modal-backdrop {
-      position: fixed; inset: 0;
-      background: rgba(15, 23, 42, 0.5);
-      backdrop-filter: blur(4px);
-      display: grid; place-items: center;
-      z-index: 100;
-      animation: fade-in 0.15s ease-out;
-    }
-    .modal {
-      background: var(--c-surface);
-      border-radius: var(--radius-lg);
-      padding: 1.5rem;
-      min-width: 380px; max-width: 520px;
-      max-height: 80vh;
-      overflow-y: auto;
-      box-shadow: var(--shadow-xl);
-      animation: pop 0.15s ease-out;
-    }
-    .modal h2 { margin: 0 0 0.85rem; font-size: 1.15rem; }
-    .mod-group { margin: 0.9rem 0; }
-    .mod-group-header { font-weight: 600; margin-bottom: 0.45rem; color: var(--c-text); }
+    .mod-groups { display: flex; flex-direction: column; gap: 0.6rem; }
+    .mod-group { border: 1px solid var(--c-border); border-radius: 10px; padding: 0.6rem 0.75rem; }
+    .mod-group-header { font-weight: 700; font-size: 0.85rem; margin-bottom: 0.35rem; }
     .mod-option {
       display: flex; align-items: center; gap: 0.5rem;
-      padding: 0.55rem 0.75rem;
-      border: 1px solid var(--c-border);
-      border-radius: var(--radius-md);
-      margin-bottom: 0.3rem;
-      cursor: pointer;
-      transition: all var(--t-fast);
-      &:hover { background: var(--c-surface-hover); border-color: var(--c-border-strong); }
+      padding: 0.3rem 0; font-size: 0.86rem;
       input { accent-color: var(--c-primary); }
       .mono { margin-left: auto; }
     }
 
-    @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
-    @keyframes pop {
-      from { transform: scale(0.96); opacity: 0; }
-      to   { transform: scale(1); opacity: 1; }
+    .tkc-actions { margin-left: auto; display: flex; gap: 0.3rem; }
+    .tkc-add {
+      width: 2rem;
+      border: 1px solid var(--c-primary-soft-strong); border-radius: 8px;
+      background: #fff; color: var(--c-primary);
+      font: inherit; font-size: 1.05rem; font-weight: 700; line-height: 1;
+      cursor: pointer;
+      &:hover { background: var(--c-primary-soft); }
+    }
+    .not-found {
+      margin-top: 0.75rem;
+      padding: 0.75rem 0.85rem;
+      border: 1px dashed var(--c-warning, #d97706);
+      border-radius: var(--radius-md);
+      background: var(--c-warning-soft);
+      p { margin: 0.2rem 0 0; }
+      .actions { margin-top: 0.6rem; }
     }
 
+    .customer-found {
+      display: flex; align-items: center; gap: 0.6rem;
+      padding: 0.6rem 0.75rem; margin-top: 0.5rem;
+      border-radius: 10px; background: var(--c-success-soft);
+    }
+    .customer-avatar {
+      width: 34px; height: 34px; border-radius: 50%;
+      display: grid; place-items: center;
+      background: var(--c-success); color: #fff; font-weight: 700;
+    }
+
+    .empty { padding: 2rem 1rem; text-align: center; color: var(--c-text-subtle); font-size: 0.88rem; }
+    .mono { font-family: var(--font-mono); }
     .small { font-size: 0.78rem; }
+    .muted { color: var(--c-text-muted); }
+
+    @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes pop { from { transform: scale(0.97); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+    /* ---------------- narrower screens ---------------- */
+    @media (max-width: 1400px) {
+      :host { --rail-w: 96px; --ticket-w: 360px; }
+      .cat-body { grid-template-columns: 148px minmax(0, 1fr); }
+    }
+    @media (max-width: 1150px) {
+      .cat-body { grid-template-columns: minmax(0, 1fr); }
+      .cat-rail {
+        flex-direction: row; overflow-x: auto; overflow-y: hidden;
+        border-right: none; border-bottom: 1px solid var(--c-border);
+        .cr-btn { flex: 0 0 auto; }
+        .cr-text { max-width: 110px; }
+      }
+      .ps-body { grid-template-columns: minmax(0, 1fr); }
+    }
   `]
 })
 export class PosComponent {
@@ -808,11 +1686,193 @@ export class PosComponent {
   private readonly categoriesApi = inject(CategoriesApi);
   private readonly productsApi = inject(ProductsApi);
   private readonly tablesApi = inject(TablesApi);
+  /** The branch the user picked in the top bar — the till must obey it, not guess. */
+  private readonly location = inject(ActiveLocationService);
+  /** Table service and KDS are restaurant-only; the till adapts to the vertical. */
+  protected readonly vertical = inject(VerticalService);
   private readonly customersApi = inject(CustomersApi);
   private readonly modGroupsApi = inject(ModifierGroupsApi);
   private readonly ordersApi = inject(OrdersApi);
   private readonly notify = inject(NotificationService);
   protected readonly auth = inject(AuthService);
+
+  // ---- till chrome ----
+  /** Wall clock for the status bar; a minute's resolution is plenty. */
+  protected readonly now = signal(new Date());
+  protected clockTime(): string {
+    return this.now().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  }
+  protected clockDate(): string {
+    return this.now().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  }
+
+  protected readonly viewMode = signal<'grid' | 'list'>('grid');
+
+  // ---- customer picker ----
+  protected readonly lookingUp = signal(false);
+  /** The phone that was searched for and not found, so we can offer to create it. */
+  protected readonly notFound = signal<string | null>(null);
+  protected readonly creatingCustomer = signal(false);
+  protected readonly savingCustomer = signal(false);
+  protected readonly customerError = signal<string | null>(null);
+  protected readonly newCustomer = signal({ fullName: '', phone: '', email: '', notes: '' });
+
+  protected openCustomerPicker(straightToCreate: boolean): void {
+    this.notFound.set(null);
+    this.customerError.set(null);
+    this.foundCustomer.set(null);
+    if (straightToCreate) {
+      this.newCustomer.set({ fullName: '', phone: this.phoneLookup.trim(), email: '', notes: '' });
+      this.creatingCustomer.set(true);
+    } else {
+      this.creatingCustomer.set(false);
+    }
+    this.customerPickerOpen.set(true);
+  }
+
+  protected closeCustomerPicker(): void {
+    if (this.savingCustomer()) return;
+    this.customerPickerOpen.set(false);
+    this.creatingCustomer.set(false);
+    this.notFound.set(null);
+  }
+
+  protected patchNewCustomer(key: 'fullName' | 'phone' | 'email' | 'notes', value: string): void {
+    this.newCustomer.update(v => ({ ...v, [key]: value }));
+    this.customerError.set(null);
+  }
+
+  /** Carry the searched-for number straight into the form — it's already correct. */
+  protected startCreate(phone: string): void {
+    this.newCustomer.set({ fullName: '', phone, email: '', notes: '' });
+    this.notFound.set(null);
+    this.creatingCustomer.set(true);
+  }
+
+  protected saveNewCustomer(): void {
+    const v = this.newCustomer();
+    if (!v.fullName.trim() || !v.phone.trim() || this.savingCustomer()) return;
+
+    this.savingCustomer.set(true);
+    this.customersApi.create({
+      fullName: v.fullName.trim(),
+      phone: v.phone.trim(),
+      email: v.email.trim() || null,
+      notes: v.notes.trim() || null,
+      type: ContactType.Customer
+    }).subscribe({
+      next: created => {
+        this.savingCustomer.set(false);
+        this.notify.success(`${created.fullName} added.`);
+        this.attachCustomer(created);
+      },
+      error: err => {
+        this.savingCustomer.set(false);
+        this.customerError.set(userMessage(err));
+      }
+    });
+  }
+
+  /**
+   * Put the customer on the ticket. With a sale already open that's a server call;
+   * otherwise they're held for the next one.
+   */
+  protected attachCustomer(c: CustomerDto): void {
+    this.foundCustomer.set(c);
+    const o = this.order();
+    if (!o) {
+      this.closeCustomerPicker();
+      this.notify.info(`${c.fullName} will be on the next sale.`);
+      return;
+    }
+    this.ordersApi.setCustomer(o.id, c.id).subscribe({
+      next: updated => {
+        this.order.set(updated);
+        this.closeCustomerPicker();
+        this.notify.success(`${c.fullName} attached to ${updated.orderNumber || 'this ticket'}.`);
+      },
+      error: err => this.notify.error(userMessage(err))
+    });
+  }
+  protected readonly payOpen = signal(false);
+  protected readonly customerPickerOpen = signal(false);
+  protected readonly skeletons = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
+  /** Order type in play: the open ticket's, or the one chosen for the next sale. */
+  protected activeType(): number {
+    const o = this.order();
+    return o ? Number(o.type) : Number(this.newType);
+  }
+
+  protected pickType(t: number): void {
+    if (this.order()) return;
+    this.newType = t;
+    if (t !== 0) this.newTableId = '';
+  }
+
+  /** Park anything open, then start a fresh ticket. */
+  protected newSale(): void {
+    if (this.order()) { this.resetOrder(); this.refreshOrderLists(); }
+    this.openOrder();
+  }
+
+  protected openPay(): void {
+    const o = this.order();
+    if (!o) return;
+    this.setPay(Math.max(0, o.balance));
+    this.payOpen.set(true);
+  }
+
+  protected focusSearch(): void {
+    document.querySelector<HTMLInputElement>('.search')?.focus();
+  }
+
+  /**
+   * A glyph per category so the rail scans at a glance. Matched on the name because
+   * categories carry no icon field — a rename just falls back to the generic mark.
+   */
+  protected categoryIcon(name: string): string {
+    const n = (name || '').toLowerCase();
+    const map: Array<[string, string]> = [
+      ['burger', '🍔'], ['pizza', '🍕'], ['bbq', '🍖'], ['grill', '🍖'],
+      ['chinese', '🥡'], ['rice', '🍚'], ['drink', '🥤'], ['beverage', '🥤'],
+      ['juice', '🧃'], ['tea', '🍵'], ['coffee', '☕'], ['dessert', '🍰'],
+      ['sweet', '🍬'], ['side', '🍟'], ['fries', '🍟'], ['deal', '🎁'],
+      ['combo', '🎁'], ['bread', '🥖'], ['salad', '🥗'], ['soup', '🍲'],
+      ['seafood', '🦐'], ['fish', '🐟'], ['chicken', '🍗'], ['sandwich', '🥪'],
+      ['breakfast', '🍳'], ['raw', '📦'], ['material', '📦'], ['grocery', '🛒']
+    ];
+    for (const [key, icon] of map) if (n.includes(key)) return icon;
+    return '🍽️';
+  }
+
+  /** F-keys are muscle memory at a till. Ignored while typing in a field. */
+  @HostListener('window:keydown', ['$event'])
+  protected onHotkey(e: KeyboardEvent): void {
+    const tag = (e.target as HTMLElement)?.tagName;
+    const typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+    switch (e.key) {
+      case 'F1': e.preventDefault(); this.newSale(); break;
+      case 'F3': e.preventDefault(); if (this.order()) this.parkOrder(); break;
+      case 'F4': e.preventDefault(); this.openOrdersPanel(); break;
+      case 'F8': e.preventDefault(); if (this.order()) this.openPay(); break;
+      case 'F9': e.preventDefault(); this.focusSearch(); break;
+      case 'Escape':
+        if (this.payOpen()) this.payOpen.set(false);
+        else if (this.ordersPanelOpen()) this.ordersPanelOpen.set(false);
+        else if (this.customerPickerOpen()) this.customerPickerOpen.set(false);
+        break;
+      default:
+        // Scanners fire keystrokes at whatever has focus; send them to the search box —
+        // but never while a dialog is up, or the keypad would lose every press.
+        if (!typing && !this.payOpen() && !this.ordersPanelOpen()
+            && !this.customerPickerOpen() && !this.modifierPicker()
+            && e.key.length === 1 && /[a-zA-Z0-9]/.test(e.key)) {
+          this.focusSearch();
+        }
+    }
+  }
+
 
   /** Cap on the discount % this cashier can apply, or null = unlimited. */
   protected readonly maxDiscountPercent = computed(() => this.auth.maxDiscountPercent());
@@ -829,8 +1889,11 @@ export class PosComponent {
   protected readonly loadingProducts = signal(true);
 
   protected branchId = '';
-  protected categoryFilter = '';
-  protected search = '';
+  // Signals, not plain fields: `filteredProducts` is a computed(), and a computed only
+  // re-runs when a SIGNAL it read changes. Reading plain properties made it evaluate once
+  // and freeze — typing in the search box or picking a category filtered nothing.
+  protected readonly categoryFilter = signal('');
+  protected readonly search = signal('');
 
   protected newType: OrderType | number = OrderType.DineIn;
   protected newTableId = '';
@@ -840,8 +1903,149 @@ export class PosComponent {
   protected readonly opening = signal(false);
   protected readonly order = signal<OrderDto | null>(null);
 
+  // ---- open / recent orders ----
+  protected readonly ordersPanelOpen = signal(false);
+  protected readonly ordersTab = signal<'open' | 'recent'>('open');
+  protected readonly loadingOrders = signal(false);
+  protected readonly openOrders = signal<OrderSummaryDto[]>([]);
+  protected readonly recentOrders = signal<OrderSummaryDto[]>([]);
+  /** Line currently being changed, so its stepper can't be double-clicked mid-request. */
+  protected readonly busyLine = signal<string | null>(null);
+
+  protected readonly ordersInTab = computed(() =>
+    this.ordersTab() === 'open' ? this.openOrders() : this.recentOrders());
+
+  protected itemCount(o: OrderDto): number {
+    return o.lines.reduce((n, l) => n + l.quantity, 0);
+  }
+
+  /** Loads the open-ticket count in the background so the toolbar badge is right. */
+  private refreshOrderLists(): void {
+    if (!this.branchId) return;
+    this.ordersApi.list({ branchId: this.branchId, status: OrderStatus.Open, limit: 50 })
+      .subscribe({ next: list => this.openOrders.set(list), error: () => {} });
+    this.ordersApi.list({ branchId: this.branchId, status: OrderStatus.Closed, limit: 25 })
+      .subscribe({ next: list => this.recentOrders.set(list), error: () => {} });
+  }
+
+  protected openOrdersPanel(): void {
+    this.ordersPanelOpen.set(true);
+    this.loadingOrders.set(true);
+    this.refreshOrderLists();
+    // Both lists resolve independently; the flag just covers the first paint.
+    setTimeout(() => this.loadingOrders.set(false), 350);
+  }
+
+  /** Pull a parked or closed ticket back onto the screen. */
+  protected resumeOrder(row: OrderSummaryDto): void {
+    this.ordersApi.get(row.id).subscribe({
+      next: o => {
+        this.order.set(o);
+        this.ordersPanelOpen.set(false);
+        this.payAmount = 0;
+        this.foundCustomer.set(null);
+      },
+      error: err => this.notify.error(userMessage(err))
+    });
+  }
+
+  /**
+   * Leave the ticket open server-side and clear the screen for the next customer. This
+   * is what the old "+ New" button did silently — now it's named, and the ticket is
+   * retrievable from the Orders panel instead of being lost.
+   */
+  protected parkOrder(): void {
+    const o = this.order();
+    this.resetOrder();
+    this.refreshOrderLists();
+    if (o) this.notify.info(`${o.orderNumber || 'Ticket'} parked — reopen it from Orders.`);
+  }
+
+  protected clearCart(): void {
+    const o = this.order();
+    if (!o || o.lines.length === 0) return;
+    if (!confirm('Remove every item from this ticket?')) return;
+    this.ordersApi.clearLines(o.id).subscribe({
+      next: updated => { this.order.set(updated); this.notify.info('Cart cleared.'); },
+      error: err => this.notify.error(userMessage(err))
+    });
+  }
+
+  protected incLine(lineId: string, current: number): void {
+    this.setLineQty(lineId, current + 1);
+  }
+
+  /** Stepping below 1 means the cashier wants the line gone. */
+  protected decLine(lineId: string, current: number): void {
+    if (current <= 1) { this.removeLine(lineId); return; }
+    this.setLineQty(lineId, current - 1);
+  }
+
+  private setLineQty(lineId: string, quantity: number): void {
+    const o = this.order();
+    if (!o) return;
+    this.busyLine.set(lineId);
+    this.ordersApi.setLineQuantity(o.id, lineId, quantity).subscribe({
+      next: updated => { this.order.set(updated); this.busyLine.set(null); },
+      error: err => { this.busyLine.set(null); this.notify.error(userMessage(err)); }
+    });
+  }
+
+  /** "3 min ago" / "2 h ago" — enough to tell a fresh ticket from a stale one. */
+  protected timeAgo(iso: string): string {
+    const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins} min ago`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours} h ago`;
+    return `${Math.floor(hours / 24)} d ago`;
+  }
+
   protected payMethod: PaymentMethod | number = PaymentMethod.Cash;
   protected payAmount = 0;
+
+  // ---- touch keypad ----
+  // Tills run on touchscreens, where a number input's spinners are unusable. The buffer
+  // is a string so leading zeros and a half-typed decimal behave the way a keypad should.
+  // Closed by default: header + totals + methods + keypad + actions together overflow a
+  // ~800px-tall panel, and clipping the Complete-sale button would be worse than a tap.
+  protected readonly keypadOpen = signal(false);
+  protected readonly payEntry = signal('');
+  protected readonly keypadKeys = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '.', '⌫', 'C'];
+
+  protected keyPress(k: string): void {
+    if (k === 'C') { this.payEntry.set(''); this.payAmount = 0; return; }
+    if (k === '⌫') {
+      this.payEntry.update(v => v.slice(0, -1));
+    } else if (k === '.') {
+      this.payEntry.update(v => (v.includes('.') ? v : (v || '0') + '.'));
+    } else {
+      this.payEntry.update(v => (v === '0' ? '' : v) + k);
+    }
+    this.payAmount = Number(this.payEntry()) || 0;
+  }
+
+  /** Quick-cash and Exact write through the same buffer so the keypad stays in step. */
+  protected setPay(value: number): void {
+    const v = Math.round(value * 100) / 100;
+    this.payEntry.set(v ? String(v) : '');
+    this.payAmount = v;
+  }
+
+  /** SKU, or the primary barcode when the product has no SKU. */
+  protected codeOf(p: ProductDto): string | null {
+    if (p.sku) return p.sku;
+    const list = p.barcodes ?? [];
+    return (list.find(b => b.isPrimary) ?? list[0])?.code ?? null;
+  }
+
+  protected sellableCount(): number {
+    return this.products().filter(p => p.isSold && p.isActive).length;
+  }
+
+  protected countInCategory(categoryId: string): number {
+    return this.products().filter(p => p.isSold && p.isActive && p.categoryId === categoryId).length;
+  }
 
   protected readonly paymentMethods = [
     { value: 0, label: 'Cash', icon: '💵' },
@@ -902,11 +2106,18 @@ export class PosComponent {
   } | null>(null);
 
   protected readonly filteredProducts = computed(() => {
-    let list = this.products().filter(p => p.isActive);
-    if (this.categoryFilter) list = list.filter(p => p.categoryId === this.categoryFilter);
-    if (this.search) {
-      const s = this.search.trim().toLowerCase();
-      list = list.filter(p => p.name.toLowerCase().includes(s) || p.sku.toLowerCase().includes(s));
+    // Only sellable things belong on a till — raw ingredients are purchased, not sold.
+    let list = this.products().filter(p => p.isActive && p.isSold);
+    const cat = this.categoryFilter();
+    if (cat) list = list.filter(p => p.categoryId === cat);
+
+    const q = this.search().trim().toLowerCase();
+    if (q) {
+      list = list.filter(p =>
+        p.name.toLowerCase().includes(q) ||
+        (p.sku?.toLowerCase().includes(q) ?? false) ||
+        (p.barcode?.toLowerCase().includes(q) ?? false) ||
+        (p.barcodes ?? []).some(b => b.code.toLowerCase().includes(q)));
     }
     return list;
   });
@@ -915,37 +2126,111 @@ export class PosComponent {
     this.tables().filter(t => t.branchId === this.branchId && t.isActive));
 
   constructor() {
-    this.branchesApi.list().subscribe(list => {
-      this.branches.set(list);
-      if (list.length > 0) {
-        this.branchId = list[0].id;
-        this.onBranchChange();
+    // A till shows the time; refresh it rather than freezing at first paint.
+    setInterval(() => this.now.set(new Date()), 30_000);
+
+    // A shop has no dine-in, so the till must not open pre-set to an order type its
+    // staff can't even see.
+    this.vertical.ensureLoaded().subscribe(() => {
+      if (!this.vertical.can('dineIn') && Number(this.newType) === OrderType.DineIn) {
+        this.newType = OrderType.Takeaway;
       }
     });
-    this.categoriesApi.list().subscribe(list => this.categories.set(list));
-    this.productsApi.list({}).subscribe({
+
+    this.branchesApi.list().subscribe(all => {
+      // A user assigned to specific branches must not be able to ring a sale against
+      // another outlet — that would take the stock off the wrong branch. Admins and
+      // managers with unrestricted access still see everything.
+      const assigned = this.auth.branchIds();
+      const list = this.auth.canAccessAllBranches() || assigned.length === 0
+        ? all
+        : all.filter(b => assigned.includes(b.id));
+
+      this.branches.set(list);
+      if (list.length === 0) {
+        this.notify.error('No branch is assigned to you — ask an admin to grant one.');
+        return;
+      }
+
+      // Honour the location chosen in the top bar. Defaulting to the first branch in
+      // the list meant a cashier standing in one outlet could be ringing sales — and
+      // deducting stock — against another one entirely.
+      const active = this.location.currentId();
+      const match = active && list.some(b => b.id === active) ? active : list[0].id;
+      this.branchId = match;
+      this.onBranchChange();
+
+      if (active && active !== match) {
+        this.notify.info('Your saved location isn\'t available here — using ' +
+          (list.find(b => b.id === match)?.name ?? 'the first branch') + '.');
+      }
+    });
+
+    // The service is loaded by the admin shell, but the till runs outside it.
+    this.location.load().subscribe({ error: () => {} });
+  }
+
+  /**
+   * Catalogue for the selected branch. Reloaded on every branch change: price rules are
+   * branch-scoped, so the same product can ring up at a different price per outlet, and
+   * a stale tile would quote the wrong one.
+   */
+  private loadCatalog(): void {
+    this.loadingProducts.set(true);
+    this.categoriesApi.list().subscribe({
+      next: list => this.categories.set(list),
+      error: err => this.notify.error(userMessage(err))
+    });
+    this.productsApi.list({ branchId: this.branchId || undefined }).subscribe({
       next: list => { this.products.set(list); this.loadingProducts.set(false); },
-      error: () => this.loadingProducts.set(false)
+      error: err => {
+        this.loadingProducts.set(false);
+        this.products.set([]);
+        // Silence here made an unreachable API look like an empty shop.
+        this.notify.error(userMessage(err));
+      }
     });
   }
 
   onBranchChange(): void {
+    // A ticket belongs to the branch it was opened against; carrying it across would
+    // take the stock off the wrong outlet. Park it and start clean.
+    const open = this.order();
+    if (open) {
+      this.resetOrder();
+      this.notify.info(`${open.orderNumber || 'Ticket'} parked — it belongs to the branch you just left.`);
+    }
+
     this.tablesApi.list({ branchId: this.branchId }).subscribe(list => this.tables.set(list));
+    // Prices are per branch, so the catalogue is refetched for the new one.
+    this.loadCatalog();
+    // Keep the rest of the app on the same outlet, and remember it across refreshes.
+    this.location.select(this.branchId);
+    // Parked tickets belong to a branch, so the badge follows the selected one.
+    this.refreshOrderLists();
   }
 
   lookupCustomer(): void {
-    if (!this.phoneLookup) return;
-    this.customersApi.getByPhone(this.phoneLookup.trim()).subscribe({
-      next: c => this.foundCustomer.set(c),
+    const phone = this.phoneLookup.trim();
+    if (!phone) return;
+    this.lookingUp.set(true);
+    this.notFound.set(null);
+    this.customersApi.getByPhone(phone).subscribe({
+      next: c => {
+        this.lookingUp.set(false);
+        this.foundCustomer.set(c);
+      },
       error: () => {
+        // Not a failure — a new customer is the normal case at a till. Offer to add them.
+        this.lookingUp.set(false);
         this.foundCustomer.set(null);
-        this.notify.info('No customer found with that phone.');
+        this.notFound.set(phone);
       }
     });
   }
 
-  openOrder(): void {
-    if (!this.branchId) return;
+  openOrder(then?: () => void): void {
+    if (!this.branchId || this.opening()) return;
     this.opening.set(true);
     this.ordersApi.open({
       branchId: this.branchId,
@@ -957,7 +2242,9 @@ export class PosComponent {
       next: o => {
         this.order.set(o);
         this.opening.set(false);
-        this.payAmount = o.balance;
+        this.setPay(Math.max(0, o.balance));
+        this.refreshOrderLists();
+        then?.();
       },
       error: err => {
         this.opening.set(false);
@@ -974,7 +2261,47 @@ export class PosComponent {
     this.payAmount = 0;
   }
 
+  // When the search box gets an Enter (USB barcode scanners send CR by default),
+  // try a server-side lookup against ProductBarcodes + Sku. On a hit, ring it up;
+  // on a miss, leave the typed text in place so the substring filter still works.
+  onScanEnter(): void {
+    const code = this.search().trim();
+    if (!code || !this.order()) return;
+    this.productsApi.getByBarcode(code).subscribe({
+      next: p => {
+        if (p) {
+          this.search.set('');
+          this.onProductClick(p);
+        } else {
+          this.notify.info(`No product found for "${code}".`);
+        }
+      },
+      error: err => this.notify.error(userMessage(err))
+    });
+  }
+
+  /** Items tapped while the ticket was still being opened, replayed once it exists. */
+  private readonly queuedProducts: ProductDto[] = [];
+
   onProductClick(product: ProductDto): void {
+    // Ringing an item is how a sale starts at a till; nobody should have to open a
+    // ticket first. If none is open, open one with the selected type and carry on.
+    if (!this.order()) {
+      // A second tap while the first is still in flight must not be lost — a cashier
+      // rings items faster than a round trip.
+      if (this.opening()) { this.queuedProducts.push(product); return; }
+      this.openOrder(() => {
+        this.pickProduct(product);
+        const queued = this.queuedProducts.splice(0);
+        for (const q of queued) this.pickProduct(q);
+      });
+      return;
+    }
+    this.pickProduct(product);
+  }
+
+  /** Add the item, stopping for modifiers when the product has any. */
+  private pickProduct(product: ProductDto): void {
     this.modGroupsApi.getForProduct(product.id).subscribe(groups => {
       if (groups.length === 0) {
         this.addLine(product, []);
@@ -1043,8 +2370,69 @@ export class PosComponent {
     }).subscribe({
       next: updated => {
         this.order.set(updated);
-        this.payAmount = updated.balance;
+        this.setPay(Math.max(0, updated.balance));
         if (updated.balance < 0.001) this.notify.success('Order is fully paid. Tap Close to finalize.');
+      },
+      error: err => this.notify.error(userMessage(err))
+    });
+  }
+
+  /** Guards the one-tap buttons against a double press mid-round-trip. */
+  protected readonly finalising = signal(false);
+
+  /**
+   * Take the exact balance by one method and close the ticket in a single action —
+   * the overwhelmingly common sale. Anything unusual (split, part payment, change from
+   * a big note) still goes through the payment sheet.
+   */
+  protected quickFinalise(o: OrderDto, method: PaymentMethod | number): void {
+    if (this.finalising() || o.balance <= 0.001) return;
+    this.finalising.set(true);
+
+    const amount = Math.round(o.balance * 100) / 100;
+    this.ordersApi.addPayment(o.id, {
+      method: Number(method) as PaymentMethod,
+      amount,
+      reference: null
+    }).subscribe({
+      next: paid => {
+        this.order.set(paid);
+        // Only close once the money is actually recorded; if the close fails the payment
+        // still stands and the ticket can be completed from the sheet.
+        this.ordersApi.close(paid.id).subscribe({
+          next: closed => {
+            this.finalising.set(false);
+            this.order.set(closed);
+            this.notify.success(`${closed.orderNumber} paid ${amount.toFixed(2)} — done.`);
+            this.refreshOrderLists();
+          },
+          error: err => {
+            this.finalising.set(false);
+            this.notify.error(userMessage(err));
+          }
+        });
+      },
+      error: err => {
+        this.finalising.set(false);
+        this.notify.error(userMessage(err));
+      }
+    });
+  }
+
+  /**
+   * Close with a balance still owing and put it on the customer's account. The server
+   * refuses it if they'd go past their credit limit.
+   */
+  protected closeOnCredit(o: OrderDto): void {
+    const owed = o.balance;
+    if (!confirm(`Charge ${owed.toFixed(2)} to ${o.customerName}'s account?`)) return;
+    this.ordersApi.close(o.id, true).subscribe({
+      next: closed => {
+        this.order.set(closed);
+        this.payOpen.set(false);
+        this.notify.success(
+          `${closed.orderNumber} closed — ${owed.toFixed(2)} on ${closed.customerName}'s account.`);
+        this.refreshOrderLists();
       },
       error: err => this.notify.error(userMessage(err))
     });
@@ -1057,6 +2445,8 @@ export class PosComponent {
       next: closed => {
         this.order.set(closed);
         this.notify.success('Order closed. Stock deducted, table freed.');
+        // It leaves the open list and joins the recent one.
+        this.refreshOrderLists();
       },
       error: err => this.notify.error(userMessage(err))
     });
