@@ -20,10 +20,10 @@ import { NotificationService } from '../../core/notifications/notification.servi
   template: `
     <div class="page-header">
       <div>
-        <h1>{{ isEdit() ? 'Edit Contact' : 'New Contact' }}</h1>
+        <h1>{{ isEdit() ? ('Edit ' + noun()) : ('New ' + noun()) }}</h1>
         <p class="muted">Customer or supplier — phone is unique when set, used for POS lookup.</p>
       </div>
-      <a class="btn" routerLink="/customers">← Back</a>
+      <a class="btn" [routerLink]="backLink()">← Back</a>
     </div>
 
     <form class="form panel" [formGroup]="form" (ngSubmit)="submit()">
@@ -160,7 +160,7 @@ import { NotificationService } from '../../core/notifications/notification.servi
       </div>
 
       <div class="form-actions">
-        <a class="btn" routerLink="/customers">Cancel</a>
+        <a class="btn" [routerLink]="backLink()">Cancel</a>
         <button type="submit" class="btn btn-primary" [disabled]="saving()">
           {{ saving() ? 'Saving…' : (isEdit() ? 'Save changes' : 'Create contact') }}
         </button>
@@ -200,20 +200,8 @@ import { NotificationService } from '../../core/notifications/notification.servi
     }
   `,
   styles: [`
-    .form-section {
-      margin: 1rem 0 0.5rem;
-      font-size: 0.85rem;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      color: #6b7280;
-      font-weight: 600;
-      border-top: 1px solid #f3f4f6;
-      padding-top: 0.75rem;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    .form-section:first-child { border-top: 0; padding-top: 0; }
+    /* .form-section is styled globally; the old local copy used space-between,
+       which pushed the accent bar to one edge and the label to the other. */
     .address-block { display: flex; flex-direction: column; gap: 0.5rem; }
     .loyalty-balance {
       font-size: 2rem;
@@ -228,6 +216,15 @@ export class CustomerEditComponent {
   private readonly api = inject(CustomersApi);
   private readonly groupsApi = inject(CustomerGroupsApi);
   private readonly route = inject(ActivatedRoute);
+
+  /**
+   * Set by the /suppliers/* routes. Contacts serve customers and suppliers alike, so the
+   * form adapts its wording, its default type and where Cancel goes.
+   */
+  protected readonly isSupplierContext =
+    this.route.snapshot.data['contactPreset'] === 'supplier';
+  protected noun(): string { return this.isSupplierContext ? 'Supplier' : 'Contact'; }
+  protected backLink(): string { return this.isSupplierContext ? '/suppliers' : '/customers'; }
   private readonly router = inject(Router);
   private readonly notify = inject(NotificationService);
 
@@ -280,6 +277,12 @@ export class CustomerEditComponent {
       next: list => this.customerGroups.set(list),
       error: () => {}
     });
+
+    // Opening from Suppliers means it is one — default the type so the user doesn't
+    // have to know that suppliers and customers share a table.
+    if (this.isSupplierContext) {
+      this.form.controls.type.setValue(ContactType.Supplier);
+    }
 
     const routeId = this.route.snapshot.paramMap.get('id');
     if (routeId && routeId !== 'new') {
@@ -404,7 +407,7 @@ export class CustomerEditComponent {
     obs.subscribe({
       next: () => {
         this.notify.success(this.isEdit() ? 'Contact updated.' : 'Contact created.');
-        this.router.navigate(['/customers']);
+        this.router.navigate([this.backLink()]);
       },
       error: err => {
         this.saving.set(false);
