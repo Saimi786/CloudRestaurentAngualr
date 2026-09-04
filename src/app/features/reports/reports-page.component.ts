@@ -106,7 +106,7 @@ function isoDate(d: Date): string { return d.toISOString(); }
             <tbody>
               @for (p of list; track p.productId) {
                 <tr>
-                  <td class="mono">{{ p.sku }}</td>
+                  <td class="mono">{{ p.sku || '—' }}</td>
                   <td>{{ p.name }}</td>
                   <td style="text-align:right;" class="mono">{{ p.quantitySold | number:'1.0-2' }}</td>
                   <td style="text-align:right;" class="mono">{{ p.revenue | number:'1.2-2' }}</td>

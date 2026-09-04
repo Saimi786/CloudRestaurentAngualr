@@ -5,6 +5,7 @@ import { ActiveLocationService } from '../../core/active-location/active-locatio
 import { AuthService } from '../../core/auth/auth.service';
 import { userMessage } from '../../core/errors/problem-details.helper';
 import { NotificationService } from '../../core/notifications/notification.service';
+import { VerticalService } from '../../core/vertical/vertical.service';
 import { NotificationHostComponent } from '../../shared/notification-host/notification-host.component';
 
 @Component({
@@ -17,10 +18,15 @@ import { NotificationHostComponent } from '../../shared/notification-host/notifi
 export class ShellComponent {
   protected readonly auth = inject(AuthService);
   protected readonly location = inject(ActiveLocationService);
+  /** Drives which vertical-specific sections appear in the sidebar. */
+  protected readonly vertical = inject(VerticalService);
   private readonly notify = inject(NotificationService);
   protected readonly pickerOpen = signal(false);
 
   constructor() {
+    // Which vertical this tenant is decides half the sidebar, so resolve it up front.
+    this.vertical.ensureLoaded().subscribe();
+
     // Eagerly load available locations so the top-bar picker has data on first render.
     this.location.load().subscribe({
       error: err => this.notify.error(userMessage(err))
@@ -30,6 +36,12 @@ export class ShellComponent {
   logout(): void {
     this.location.clear();
     this.auth.logout();
+  }
+
+  /** Drop the support session and go back to the operator's own console session. */
+  returnToPlatform(): void {
+    this.location.clear();
+    this.auth.endImpersonation();
   }
 
   togglePicker(): void { this.pickerOpen.update(v => !v); }

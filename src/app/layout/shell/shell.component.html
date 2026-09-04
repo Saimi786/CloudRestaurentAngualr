@@ -4,12 +4,14 @@
       <div class="brand-mark">CR</div>
       <div class="brand-info">
         <span class="brand-text">CloudRestaurent</span>
-        <span class="brand-sub">Restaurant Suite</span>
+        <span class="brand-sub">{{ vertical.verticalLabel() }}</span>
       </div>
     </div>
     <nav>
       <a routerLink="/pos" routerLinkActive="active"><span class="ico">🛒</span>POS</a>
-      <a routerLink="/kitchen" routerLinkActive="active"><span class="ico">🍳</span>Kitchen Display</a>
+      @if (vertical.can('kitchen')) {
+        <a routerLink="/kitchen" routerLinkActive="active"><span class="ico">🍳</span>Kitchen Display</a>
+      }
 
       <a routerLink="/dashboard" routerLinkActive="active"><span class="ico">📊</span>Dashboard</a>
       <!-- Tenant / Companies / Branches removed from the sidebar — they're
@@ -24,17 +26,27 @@
       <a routerLink="/catalog/categories" routerLinkActive="active"><span class="ico">🏷️</span>Categories</a>
       <a routerLink="/catalog/unit-groups" routerLinkActive="active"><span class="ico">📐</span>Unit Groups</a>
       <a routerLink="/catalog/units" routerLinkActive="active"><span class="ico">⚖️</span>Units</a>
-      <a routerLink="/catalog/recipes" routerLinkActive="active"><span class="ico">📜</span>Recipes</a>
-      <a routerLink="/catalog/modifier-groups" routerLinkActive="active"><span class="ico">✨</span>Modifier Groups</a>
+      @if (vertical.can('recipes')) {
+        <a routerLink="/catalog/recipes" routerLinkActive="active"><span class="ico">📜</span>Recipes</a>
+      }
+      @if (vertical.can('modifiers')) {
+        <a routerLink="/catalog/modifier-groups" routerLinkActive="active"><span class="ico">✨</span>Modifier Groups</a>
+      }
       <a routerLink="/catalog/brands" routerLinkActive="active"><span class="ico">⭐</span>Brands</a>
       <a routerLink="/catalog/price-rules" routerLinkActive="active"><span class="ico">💲</span>Price Rules</a>
       <a routerLink="/catalog/mix-match" routerLinkActive="active"><span class="ico">🎁</span>Mix &amp; Match</a>
-      <a routerLink="/catalog/86-list" routerLinkActive="active"><span class="ico">🚫</span>86 List</a>
+      @if (vertical.can('eightySix')) {
+        <a routerLink="/catalog/86-list" routerLinkActive="active"><span class="ico">🚫</span>86 List</a>
+      }
 
-      <div class="nav-section">Restaurant</div>
-      <a routerLink="/restaurant/floor-plans" routerLinkActive="active"><span class="ico">🗺️</span>Floor Plans</a>
-      <a routerLink="/restaurant/tables" routerLinkActive="active"><span class="ico">🍽️</span>Tables</a>
-      <a routerLink="/restaurant/kitchen-stations" routerLinkActive="active"><span class="ico">🔥</span>Kitchen Stations</a>
+      <!-- Restaurant-only section. A Tenant has exactly one BusinessType, so this whole
+           block disappears for a retail business rather than sitting there unusable. -->
+      @if (vertical.can('tables')) {
+        <div class="nav-section">Restaurant</div>
+        <a routerLink="/restaurant/floor-plans" routerLinkActive="active"><span class="ico">🗺️</span>Floor Plans</a>
+        <a routerLink="/restaurant/tables" routerLinkActive="active"><span class="ico">🍽️</span>Tables</a>
+        <a routerLink="/restaurant/kitchen-stations" routerLinkActive="active"><span class="ico">🔥</span>Kitchen Stations</a>
+      }
 
       <div class="nav-section">CRM</div>
       <a routerLink="/customers" routerLinkActive="active"><span class="ico">👥</span>Customers</a>
@@ -50,6 +62,10 @@
       <div class="nav-section">Purchases</div>
       <a routerLink="/purchase-orders" routerLinkActive="active"><span class="ico">📥</span>Purchase Orders</a>
       <a routerLink="/supplier-bills" routerLinkActive="active"><span class="ico">🧾</span>Supplier Bills</a>
+
+      <div class="nav-section">Payments</div>
+      <a routerLink="/payments/suppliers" routerLinkActive="active"><span class="ico">💸</span>Pay Suppliers</a>
+      <a routerLink="/payments/customers" routerLinkActive="active"><span class="ico">🧾</span>Customer Receipts</a>
 
       <div class="nav-section">Cash</div>
       <a routerLink="/cash-registers" routerLinkActive="active"><span class="ico">💰</span>Registers</a>
@@ -138,6 +154,12 @@
         }
       </div>
     </header>
+    @if (auth.impersonating(); as supporting) {
+      <div class="impersonation-bar">
+        <span>🔑 You are signed in as support for <strong>{{ supporting }}</strong>.</span>
+        <button type="button" (click)="returnToPlatform()">Return to platform</button>
+      </div>
+    }
     <main class="content">
       <router-outlet />
     </main>

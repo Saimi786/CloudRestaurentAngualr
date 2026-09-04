@@ -1,11 +1,12 @@
 import { DatePipe } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   PlatformBranchDetailDto, PlatformTenantsApi, UserSummaryLike
 } from '../../core/api/platform-tenants.api';
 import { userMessage } from '../../core/errors/problem-details.helper';
 import { BusinessType, SubscriptionPlan } from '../../core/models';
+import { AuthService } from '../../core/auth/auth.service';
 import { NotificationService } from '../../core/notifications/notification.service';
 
 /**
@@ -89,8 +90,18 @@ import { NotificationService } from '../../core/notifications/notification.servi
       <div class="panel section-panel">
         <div class="section-head">
           <h2>👥 Location Users</h2>
-          <span class="muted small">{{ users().length }} user{{ users().length === 1 ? '' : 's' }} assigned</span>
+          <div class="head-actions">
+            <span class="muted small">{{ users().length }} user{{ users().length === 1 ? '' : 's' }} assigned</span>
+            <button type="button" class="btn btn-primary btn-sm"
+                    (click)="quickLogin()" [disabled]="signingIn()">
+              {{ signingIn() ? 'Signing in…' : '🔑 Quick login' }}
+            </button>
+          </div>
         </div>
+        <p class="muted small" style="margin:-0.25rem 0 0.75rem;">
+          Quick login signs you in as this location's platform support account. Your own
+          console session is kept — use “Return to platform” in the top bar to come back.
+        </p>
 
         @if (loadingUsers()) {
           <div class="muted" style="padding:0.5rem;">Loading users…</div>
@@ -98,8 +109,9 @@ import { NotificationService } from '../../core/notifications/notification.servi
           <div class="empty-state">
             <div class="empty-icon">👤</div>
             <p>No users are assigned to this location yet.</p>
-            <p class="muted small">Assign users via the <a routerLink="/users">Users</a> page —
-              each user can carry up to one branch in their JWT scope.</p>
+            <p class="muted small">Every location is provisioned with a platform support
+              account and a store admin. If this one has neither, it predates that rule —
+              restart the API and its support account is created automatically.</p>
           </div>
         } @else {
           <table class="data-table">
@@ -210,6 +222,7 @@ import { NotificationService } from '../../core/notifications/notification.servi
       border-bottom: 1px solid var(--c-divider);
       margin-bottom: 0.85rem;
       h2 { margin: 0; font-size: 1.05rem; }
+      .head-actions { display: flex; align-items: center; gap: 0.75rem; }
     }
     .empty-state {
       padding: 2rem 1rem;
@@ -228,6 +241,8 @@ import { NotificationService } from '../../core/notifications/notification.servi
 export class ManageLocationComponent {
   private readonly api = inject(PlatformTenantsApi);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly auth = inject(AuthService);
   private readonly notify = inject(NotificationService);
 
   protected readonly tenantId = signal<string>('');
@@ -237,6 +252,7 @@ export class ManageLocationComponent {
   protected readonly loading = signal(true);
   protected readonly loadingUsers = signal(true);
   protected readonly resettingFor = signal<string | null>(null);
+  protected readonly signingIn = signal(false);
 
   constructor() {
     const tid = this.route.snapshot.paramMap.get('tenantId');
@@ -252,6 +268,26 @@ export class ManageLocationComponent {
     this.api.branchUsers(bid).subscribe({
       next: list => { this.users.set(list); this.loadingUsers.set(false); },
       error: err => { this.loadingUsers.set(false); this.notify.error(userMessage(err)); }
+    });
+  }
+
+  /**
+   * Sign in as this location's support account and drop into the tenant's own app.
+   * The operator's console session is parked, not discarded.
+   */
+  protected quickLogin(): void {
+    const bid = this.branchId();
+    if (!bid || this.signingIn()) return;
+    this.signingIn.set(true);
+
+    this.api.quickLogin(bid).subscribe({
+      next: res => {
+        this.signingIn.set(false);
+        this.auth.beginImpersonation(res, `${res.tenantName} — ${res.branchName}`);
+        this.notify.success(`Signed in to ${res.branchName} as support.`);
+        this.router.navigate(['/']);
+      },
+      error: err => { this.signingIn.set(false); this.notify.error(userMessage(err)); }
     });
   }
 

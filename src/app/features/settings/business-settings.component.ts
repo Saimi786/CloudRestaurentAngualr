@@ -6,7 +6,7 @@ import { applyServerErrors, userMessage } from '../../core/errors/problem-detail
 import { BusinessSettingsDto, TaxRateDto } from '../../core/models';
 import { NotificationService } from '../../core/notifications/notification.service';
 
-type Tab = 'general' | 'tax' | 'rewards' | 'prefixes' | 'pos';
+type Tab = 'general' | 'tax' | 'rewards' | 'prefixes' | 'pos' | 'printers';
 
 @Component({
   selector: 'app-business-settings',
@@ -197,6 +197,34 @@ type Tab = 'general' | 'tax' | 'rewards' | 'prefixes' | 'pos';
               </div>
             </div>
           }
+
+          @case ('printers') {
+            <h3>Printers</h3>
+            <p class="muted">
+              Names the POS print bridge passes to the OS — e.g. <code>EPSON TM-T20III</code> or a network share
+              like <code>\\\\bar-pc\\KOT1</code>. Each product's KOT toggles decide which slot it ends up on.
+              Leave a slot empty to fall back to the system default printer.
+            </p>
+            <div class="form-row">
+              <div class="field" [class.invalid]="invalid('kot1PrinterName')">
+                <label>KOT 1 printer</label>
+                <input formControlName="kot1PrinterName" maxlength="100" placeholder="e.g. Kitchen-Main" />
+                <small class="muted">Used by products with <em>Print on KOT 1</em> enabled.</small>
+              </div>
+              <div class="field" [class.invalid]="invalid('kot2PrinterName')">
+                <label>KOT 2 printer</label>
+                <input formControlName="kot2PrinterName" maxlength="100" placeholder="e.g. Bar / Cold Station" />
+                <small class="muted">Used by products with <em>Print on KOT 2</em> enabled.</small>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="field" [class.invalid]="invalid('receiptPrinterName')">
+                <label>Receipt printer</label>
+                <input formControlName="receiptPrinterName" maxlength="100" placeholder="e.g. Front-Counter" />
+                <small class="muted">Used for customer receipts, KOTs print to the kitchen slots above.</small>
+              </div>
+            </div>
+          }
         }
       </form>
     }
@@ -224,7 +252,8 @@ export class BusinessSettingsComponent {
     { key: 'tax', label: 'Tax' },
     { key: 'rewards', label: 'Reward Points' },
     { key: 'prefixes', label: 'Prefixes' },
-    { key: 'pos', label: 'POS' }
+    { key: 'pos', label: 'POS' },
+    { key: 'printers', label: 'Printers' }
   ];
 
   protected readonly activeTab = signal<Tab>('general');
@@ -254,7 +283,10 @@ export class BusinessSettingsComponent {
     purchasePrefix: ['PO', [Validators.required, Validators.maxLength(8)]],
     expensePrefix: ['EXP', [Validators.required, Validators.maxLength(8)]],
     customerPrefix: ['CUS', [Validators.required, Validators.maxLength(8)]],
-    posShowStockLevel: [true]
+    posShowStockLevel: [true],
+    kot1PrinterName: this.fb.control<string | null>(null, [Validators.maxLength(100)]),
+    kot2PrinterName: this.fb.control<string | null>(null, [Validators.maxLength(100)]),
+    receiptPrinterName: this.fb.control<string | null>(null, [Validators.maxLength(100)])
   });
 
   constructor() {
@@ -287,7 +319,10 @@ export class BusinessSettingsComponent {
       salesPrefix: raw.salesPrefix.toUpperCase(),
       purchasePrefix: raw.purchasePrefix.toUpperCase(),
       expensePrefix: raw.expensePrefix.toUpperCase(),
-      customerPrefix: raw.customerPrefix.toUpperCase()
+      customerPrefix: raw.customerPrefix.toUpperCase(),
+      kot1PrinterName: raw.kot1PrinterName?.trim() || null,
+      kot2PrinterName: raw.kot2PrinterName?.trim() || null,
+      receiptPrinterName: raw.receiptPrinterName?.trim() || null
     }).subscribe({
       next: s => {
         this.patchFromDto(s);
@@ -324,7 +359,10 @@ export class BusinessSettingsComponent {
       purchasePrefix: s.purchasePrefix,
       expensePrefix: s.expensePrefix,
       customerPrefix: s.customerPrefix,
-      posShowStockLevel: s.posShowStockLevel
+      posShowStockLevel: s.posShowStockLevel,
+      kot1PrinterName: s.kot1PrinterName,
+      kot2PrinterName: s.kot2PrinterName,
+      receiptPrinterName: s.receiptPrinterName
     });
   }
 }

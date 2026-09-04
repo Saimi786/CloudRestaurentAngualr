@@ -394,3 +394,29 @@
   overflow: auto;
   padding: 1.75rem 2rem;
 }
+
+/* Support-session banner — deliberately loud: it must be obvious that what you're
+   looking at is a customer's data, not your own console. */
+.impersonation-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 1.25rem;
+  background: #7c2d12;
+  color: #fff7ed;
+  font-size: 0.82rem;
+
+  button {
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    background: transparent;
+    color: inherit;
+    border-radius: 999px;
+    padding: 0.2rem 0.8rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover { background: rgba(255, 255, 255, 0.15); }
+  }
+}

@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { authGuard, guestGuard } from './core/auth/auth.guard';
+import { requiresFeature } from './core/vertical/vertical.guard';
 
 export const routes: Routes = [
   {
@@ -7,6 +8,15 @@ export const routes: Routes = [
     canActivate: [guestGuard],
     loadComponent: () =>
       import('./features/login/login.component').then(m => m.LoginComponent)
+  },
+  {
+    // The till runs full-screen, outside the admin shell: a cashier needs the whole
+    // display for products and the ticket, not a 200px nav column they never use.
+    path: 'pos',
+    canActivate: [authGuard],
+    loadComponent: () =>
+      import('./features/pos/pos.component').then(m => m.PosComponent),
+    title: 'POS'
   },
   {
     path: 'receipt/:id',
@@ -61,6 +71,13 @@ export const routes: Routes = [
               import('./features/catalog/products/products-list.component').then(m => m.ProductsListComponent)
           },
           {
+            // Declared before 'products/:id' so the longer path wins.
+            path: 'products/:id/stock-history',
+            loadComponent: () =>
+              import('./features/inventory/product-stock-history.component').then(m => m.ProductStockHistoryComponent),
+            title: 'Stock history'
+          },
+          {
             path: 'products/:id',
             loadComponent: () =>
               import('./features/catalog/products/product-edit.component').then(m => m.ProductEditComponent)
@@ -97,11 +114,13 @@ export const routes: Routes = [
           },
           {
             path: 'recipes',
+            canActivate: [requiresFeature('recipes')],
             loadComponent: () =>
               import('./features/catalog/recipes/recipes-list.component').then(m => m.RecipesListComponent)
           },
           {
             path: 'recipes/:id',
+            canActivate: [requiresFeature('recipes')],
             loadComponent: () =>
               import('./features/catalog/recipes/recipe-edit.component').then(m => m.RecipeEditComponent)
           },
@@ -127,16 +146,19 @@ export const routes: Routes = [
           },
           {
             path: '86-list',
+            canActivate: [requiresFeature('eightySix')],
             loadComponent: () =>
               import('./features/catalog/products/eighty-six-list.component').then(m => m.EightySixListComponent)
           },
           {
             path: 'modifier-groups',
+            canActivate: [requiresFeature('modifiers')],
             loadComponent: () =>
               import('./features/catalog/modifier-groups/modifier-groups-list.component').then(m => m.ModifierGroupsListComponent)
           },
           {
             path: 'modifier-groups/:id',
+            canActivate: [requiresFeature('modifiers')],
             loadComponent: () =>
               import('./features/catalog/modifier-groups/modifier-group-edit.component').then(m => m.ModifierGroupEditComponent)
           },
@@ -153,12 +175,8 @@ export const routes: Routes = [
         ]
       },
       {
-        path: 'pos',
-        loadComponent: () =>
-          import('./features/pos/pos.component').then(m => m.PosComponent)
-      },
-      {
         path: 'kitchen',
+        canActivate: [requiresFeature('kitchen')],
         loadComponent: () =>
           import('./features/kitchen/kitchen-display.component').then(m => m.KitchenDisplayComponent)
       },
@@ -184,7 +202,10 @@ export const routes: Routes = [
         ]
       },
       {
+        // Floor plans, tables and kitchen stations are table-service concepts; a retail
+        // tenant has no use for them and the guard turns the whole subtree away.
         path: 'restaurant',
+        canActivate: [requiresFeature('tables')],
         children: [
           { path: '', pathMatch: 'full', redirectTo: 'tables' },
           {
@@ -225,6 +246,13 @@ export const routes: Routes = [
           import('./features/customers/customers-list.component').then(m => m.CustomersListComponent)
       },
       {
+        // Before 'customers/:id' (the edit form) so the longer path wins.
+        path: 'customers/:id/statement',
+        loadComponent: () =>
+          import('./features/customers/customer-statement.component').then(m => m.CustomerStatementComponent),
+        title: 'Customer Statement'
+      },
+      {
         path: 'customers/:id',
         loadComponent: () =>
           import('./features/customers/customer-edit.component').then(m => m.CustomerEditComponent)
@@ -255,6 +283,31 @@ export const routes: Routes = [
           import('./features/suppliers/suppliers-list.component').then(m => m.SuppliersListComponent)
       },
       {
+        // Suppliers are Contacts with Type = Supplier, so they reuse the contact form.
+        // The route carries the preset so the form opens on the right type and returns
+        // to the suppliers list rather than dumping the user in Customers.
+        path: 'suppliers/new',
+        data: { contactPreset: 'supplier' },
+        loadComponent: () =>
+          import('./features/customers/customer-edit.component').then(m => m.CustomerEditComponent),
+        title: 'New Supplier'
+      },
+      {
+        // Declared before 'suppliers/:id' (the edit form) so the more specific
+        // path wins the match.
+        path: 'suppliers/:id/statement',
+        loadComponent: () =>
+          import('./features/suppliers/supplier-statement.component').then(m => m.SupplierStatementComponent),
+        title: 'Supplier Statement'
+      },
+      {
+        path: 'suppliers/:id',
+        data: { contactPreset: 'supplier' },
+        loadComponent: () =>
+          import('./features/customers/customer-edit.component').then(m => m.CustomerEditComponent),
+        title: 'Edit Supplier'
+      },
+      {
         path: 'expenses',
         loadComponent: () =>
           import('./features/expenses/expenses-list.component').then(m => m.ExpensesListComponent)
@@ -283,6 +336,19 @@ export const routes: Routes = [
         path: 'purchase-orders/:id',
         loadComponent: () =>
           import('./features/purchase-orders/purchase-order-edit.component').then(m => m.PurchaseOrderEditComponent)
+      },
+      {
+        // Pay a supplier once, against their balance, rather than bill by bill.
+        path: 'payments/suppliers',
+        loadComponent: () =>
+          import('./features/payments/supplier-payments.component').then(m => m.SupplierPaymentsComponent),
+        title: 'Pay Suppliers'
+      },
+      {
+        path: 'payments/customers',
+        loadComponent: () =>
+          import('./features/payments/customer-payments.component').then(m => m.CustomerPaymentsComponent),
+        title: 'Customer Receipts'
       },
       {
         path: 'supplier-bills',
