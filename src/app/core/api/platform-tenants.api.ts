@@ -4,10 +4,12 @@ import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
   CreatePlatformTenantRequest,
+  PlatformTenantCreated,
   PlatformTenantDetails,
   PlatformTenantListItem,
   UpdatePlatformTenantRequest
 } from '../models';
+import { LoginResponse } from '../auth/auth.models';
 
 /**
  * SuperAdmin-only console for managing tenants (businesses) across the platform.
@@ -27,8 +29,8 @@ export class PlatformTenantsApi {
     return this.http.get<PlatformTenantDetails>(`${this.base}/${id}`);
   }
 
-  create(body: CreatePlatformTenantRequest): Observable<PlatformTenantDetails> {
-    return this.http.post<PlatformTenantDetails>(this.base, body);
+  create(body: CreatePlatformTenantRequest): Observable<PlatformTenantCreated> {
+    return this.http.post<PlatformTenantCreated>(this.base, body);
   }
 
   update(id: string, body: UpdatePlatformTenantRequest): Observable<PlatformTenantDetails> {
@@ -46,6 +48,23 @@ export class PlatformTenantsApi {
   /** Cross-tenant branch list for the Manage Business page. */
   branches(tenantId: string): Observable<PlatformBranchDto[]> {
     return this.http.get<PlatformBranchDto[]>(`${this.base}/${tenantId}/branches`);
+  }
+
+  /**
+   * Add a location (branch) to a tenant. Seeds a default company if the tenant has none,
+   * and provisions the location's two accounts (platform support + store admin).
+   */
+  createBranch(tenantId: string, body: CreateLocationRequest): Observable<CreatedPlatformBranch> {
+    return this.http.post<CreatedPlatformBranch>(`${this.base}/${tenantId}/branches`, body);
+  }
+
+  /**
+   * Sign in as a location's platform support account. Returns a normal login payload —
+   * the caller adopts it as the current session (see AuthService.beginImpersonation).
+   */
+  quickLogin(branchId: string): Observable<QuickLoginResponse> {
+    return this.http.post<QuickLoginResponse>(
+      `${environment.apiBaseUrl}/platform/branches/${branchId}/quick-login`, {});
   }
 
   /** Full branch + tenant + owner detail for Manage Location. */
@@ -81,6 +100,40 @@ export interface PlatformBranchDto {
   addressLine1: string | null;
   timeZone: string;
   isActive: boolean;
+}
+
+/** Body for POST /platform/tenants/{id}/branches — add a location to a tenant. */
+export interface CreateLocationRequest {
+  name: string;
+  code: string;
+  phoneNumber?: string | null;
+  addressLine1?: string | null;
+  addressLine2?: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
+  postalCode?: string | null;
+  timeZone: string;
+  companyId?: string | null;
+  /** The store admin for this location — required, every location opens staffed. */
+  adminEmail: string;
+  adminFullName: string;
+  adminPassword: string;
+}
+
+/** Result of adding a location: the branch plus its one-time support credentials. */
+export interface CreatedPlatformBranch {
+  branch: PlatformBranchDto;
+  supportEmail: string;
+  supportPassword: string | null;
+  locationAdminEmail: string;
+}
+
+/** Quick-login payload: a LoginResponse plus the tenant/branch it lands in. */
+export interface QuickLoginResponse extends LoginResponse {
+  tenantName: string;
+  branchId: string;
+  branchName: string;
 }
 
 export interface PlatformBranchDetailDto {

@@ -175,6 +175,10 @@ export interface BusinessSettingsDto {
   expensePrefix: string;
   customerPrefix: string;
   posShowStockLevel: boolean;
+  // Printers
+  kot1PrinterName: string | null;
+  kot2PrinterName: string | null;
+  receiptPrinterName: string | null;
 }
 
 export type UpdateBusinessSettingsRequest = BusinessSettingsDto;
@@ -207,6 +211,35 @@ export interface CreatePlatformTenantRequest {
   adminEmail: string;
   adminFullName: string;
   adminPassword: string;
+  /** Required first location — a business can't trade without one. Seeds a default company to own it. */
+  location: CreateTenantLocationRequest;
+}
+
+export interface CreateTenantLocationRequest {
+  name: string;
+  code: string;
+  phoneNumber?: string | null;
+  addressLine1?: string | null;
+  city?: string | null;
+  country?: string | null;
+  timeZone: string;
+  /** The store admin for this location — a real person at the customer. */
+  adminEmail: string;
+  adminFullName: string;
+  adminPassword: string;
+}
+
+/**
+ * Result of creating a business. `supportPassword` is readable exactly once, here —
+ * the API never returns it again.
+ */
+export interface PlatformTenantCreated {
+  tenant: PlatformTenantDetails;
+  branchId: string;
+  branchName: string;
+  supportEmail: string;
+  supportPassword: string | null;
+  locationAdminEmail: string;
 }
 
 export interface UpdatePlatformTenantRequest {
@@ -324,7 +357,8 @@ export interface ProductDto {
   unitId: string;
   brandId: string | null;
   taxRateId: string | null;
-  sku: string;
+  /** Optional — null when the business doesn't code this product. */
+  sku: string | null;
   name: string;
   description: string | null;
   barcode: string | null;
@@ -344,6 +378,33 @@ export interface ProductDto {
   isActive: boolean;
   isAvailable: boolean;
   isStockTracked: boolean;
+  mergeItem: boolean;
+  /** False = the POS refuses to sell this once stock hits zero. */
+  allowNegativeStock: boolean;
+  printOnKot1: boolean;
+  printOnKot2: boolean;
+  barcodes: ProductBarcodeDto[];
+  /**
+   * What this sells for at the branch that was asked about, after price rules. Equals
+   * basePriceAmount when no rule applies or no branch was named.
+   */
+  effectivePriceAmount: number;
+  /** The price rule that won, if any — worth showing on a POS tile. */
+  appliedRuleName: string | null;
+  /** False when the product is sold only at the branches in branchIds. */
+  isAvailableAtAllBranches: boolean;
+  /** Outlets it's sold at; empty when sold at all of them. */
+  branchIds: string[];
+}
+
+export interface ProductBarcodeDto {
+  id: string;
+  code: string;
+  isPrimary: boolean;
+}
+
+export interface SetProductBarcodesRequest {
+  barcodes: { code: string; isPrimary: boolean }[];
 }
 
 export interface CreateProductRequest {
@@ -351,7 +412,7 @@ export interface CreateProductRequest {
   unitId: string;
   brandId?: string | null;
   taxRateId?: string | null;
-  sku: string;
+  sku?: string | null;
   name: string;
   description: string | null;
   barcode: string | null;
@@ -368,6 +429,13 @@ export interface CreateProductRequest {
   isSold?: boolean;
   isPurchased?: boolean;
   isStockTracked: boolean;
+  mergeItem?: boolean;
+  allowNegativeStock?: boolean;
+  printOnKot1?: boolean;
+  printOnKot2?: boolean;
+  /** False restricts the product to the listed outlets. */
+  availableAtAllBranches: boolean;
+  branchIds: string[];
 }
 
 export interface UpdateProductRequest extends CreateProductRequest {
@@ -765,6 +833,8 @@ export interface OrderDto {
   grandTotalAmount: number;
   paidTotal: number;
   balance: number;
+  /** True when the ticket closed with money owing, charged to the customer's account. */
+  isCreditSale: boolean;
   rewardPointsEarned: number;
   rewardPointsRedeemed: number;
   rewardPointsRedeemedAmount: number;
@@ -1165,6 +1235,32 @@ export interface PurchaseOrderLineInput {
   orderedQuantity: number;
   unitCost: number;
   notes: string | null;
+  /** New shelf price to publish for this product when the purchase is received. */
+  newSellingPrice: number | null;
+}
+
+/** How much of the purchase lifecycle to run when recording it. */
+export enum PurchaseRecordMode {
+  /** Raise the order only — goods arrive later. */
+  Ordered = 0,
+  /** Goods are already here: receive in full and raise the bill in one step. */
+  Received = 1
+}
+
+export interface RecordPurchaseRequest {
+  branchId: string;
+  supplierId: string;
+  expectedDate: string | null;
+  currency: string;
+  notes: string | null;
+  lines: PurchaseOrderLineInput[];
+  mode: PurchaseRecordMode;
+  supplierBillReference: string | null;
+  billDate: string | null;
+  dueDate: string | null;
+  payNowAmount: number | null;
+  payMethod: ContactPaymentMethod | null;
+  payReference: string | null;
 }
 
 export interface CreatePurchaseOrderRequest {
@@ -1363,7 +1459,14 @@ export interface RecipeIngredientDto {
   unitId: string;
   unitCode: string;
   quantity: number;
+  yieldPercent: number;
   notes: string | null;
+  /** Costing — recomputed server-side on every read from current ingredient prices. */
+  quantityPerPortion: number;
+  productUnitCode: string;
+  unitCost: number;
+  lineCost: number;
+  priceMissing: boolean;
 }
 
 export interface RecipeDto {
@@ -1376,6 +1479,11 @@ export interface RecipeDto {
   isActive: boolean;
   ingredients: RecipeIngredientDto[];
   steps: RecipeStepDto[];
+  costPerPortion: number;
+  sellingPrice: number;
+  currency: string;
+  /** False when an ingredient has no price, so the cost is understated. */
+  costComplete: boolean;
 }
 
 export interface RecipeSummaryDto {
@@ -1385,12 +1493,17 @@ export interface RecipeSummaryDto {
   productName: string;
   ingredientCount: number;
   isActive: boolean;
+  costPerPortion: number;
+  sellingPrice: number;
+  currency: string;
+  costComplete: boolean;
 }
 
 export interface RecipeIngredientInput {
   ingredientProductId: string;
   unitId: string;
   quantity: number;
+  yieldPercent?: number;
   notes: string | null;
 }
 
@@ -1418,7 +1531,8 @@ export enum StockMovementType {
   Wastage = 2,
   Sale = 3,
   TransferIn = 4,
-  TransferOut = 5
+  TransferOut = 5,
+  SaleReturn = 6
 }
 
 export interface StockBalanceDto {
@@ -1431,6 +1545,8 @@ export interface StockBalanceDto {
   productUnitCode: string;
   quantity: number;
   lastMovementAt: string;
+  /** Primary barcode; shown in the SKU column when the product has no SKU. */
+  productBarcode: string | null;
 }
 
 export interface StockMovementDto {
@@ -1462,4 +1578,169 @@ export interface RecordStockMovementRequest {
   reference: string | null;
   notes: string | null;
   occurredAt: string | null;
+}
+
+// =====================================================================================
+// Contact payments — money paid to a supplier or collected from a customer, recorded
+// once against the contact and spread over their open documents.
+// =====================================================================================
+
+export enum ContactPaymentDirection { Out = 0, In = 1 }
+export enum ContactPaymentMethod { Cash = 0, Card = 1, BankTransfer = 2, Wallet = 3, Cheque = 4 }
+
+export interface PayableBillDto {
+  billId: string;
+  number: string;
+  supplierBillReference: string | null;
+  billDate: string;
+  dueDate: string | null;
+  amount: number;
+  paidAmount: number;
+  outstanding: number;
+  currency: string;
+  isOverdue: boolean;
+}
+
+export interface SupplierPayableDto {
+  supplierId: string;
+  supplierName: string;
+  currency: string;
+  openingBalance: number;
+  billsOutstanding: number;
+  totalPayable: number;
+  bills: PayableBillDto[];
+}
+
+export interface SupplierBalanceRowDto {
+  supplierId: string;
+  supplierName: string;
+  phone: string | null;
+  currency: string;
+  openingBalance: number;
+  billsOutstanding: number;
+  totalPayable: number;
+  openBillCount: number;
+  overdueBillCount: number;
+}
+
+export interface CustomerBalanceRowDto {
+  customerId: string;
+  customerName: string;
+  phone: string | null;
+  currency: string;
+  openingBalance: number;
+  received: number;
+  totalReceivable: number;
+}
+
+export interface CreditSaleDto {
+  orderId: string;
+  orderNumber: string | null;
+  closedAt: string;
+  total: number;
+  paid: number;
+  outstanding: number;
+}
+
+export interface CustomerReceivableDto {
+  customerId: string;
+  customerName: string;
+  phone: string | null;
+  currency: string;
+  openingBalance: number;
+  received: number;
+  totalReceivable: number;
+  creditLimit: number | null;
+  /** Unpaid balance across credit sales. */
+  creditSalesOutstanding: number;
+  /** The credit sales making that up, newest first. */
+  creditSales: CreditSaleDto[];
+}
+
+export interface PaymentAllocationDto {
+  billId: string;
+  billNumber: string;
+  amount: number;
+}
+
+export interface ContactPaymentDto {
+  id: string;
+  contactId: string;
+  contactName: string;
+  direction: ContactPaymentDirection;
+  directionName: string;
+  number: string;
+  amount: number;
+  currency: string;
+  allocatedAmount: number;
+  unallocatedAmount: number;
+  method: ContactPaymentMethod;
+  methodName: string;
+  reference: string | null;
+  paidOn: string;
+  notes: string | null;
+  createdAt: string;
+  allocations: PaymentAllocationDto[];
+}
+
+export interface SupplierPaymentAllocationInput {
+  billId: string;
+  amount: number;
+}
+
+export interface RecordSupplierPaymentRequest {
+  supplierId: string;
+  amount: number;
+  method: ContactPaymentMethod;
+  reference: string | null;
+  paidOn: string | null;
+  notes: string | null;
+  allocations: SupplierPaymentAllocationInput[] | null;
+}
+
+export interface RecordCustomerReceiptRequest {
+  customerId: string;
+  amount: number;
+  method: ContactPaymentMethod;
+  reference: string | null;
+  paidOn: string | null;
+  notes: string | null;
+}
+
+
+export interface StockHistoryRowDto {
+  id: string;
+  branchId: string;
+  branchName: string;
+  type: StockMovementType;
+  typeName: string;
+  /** Signed change in the product's own unit. */
+  quantityChange: number;
+  /** Stock level after this movement. */
+  newQuantity: number;
+  occurredAt: string;
+  reference: string | null;
+  /** Customer on a sale/return, supplier on a receipt; null for internal moves. */
+  contactName: string | null;
+  notes: string | null;
+}
+
+export interface ProductStockHistoryDto {
+  productId: string;
+  productName: string;
+  productSku: string;
+  unitCode: string;
+  branchId: string | null;
+  branchName: string;
+  totalPurchased: number;
+  totalTransferredIn: number;
+  totalSaleReturned: number;
+  totalAdjustedIn: number;
+  totalSold: number;
+  totalWasted: number;
+  totalTransferredOut: number;
+  totalAdjustedOut: number;
+  /** Live balance, not a sum of the rows. */
+  currentStock: number;
+  rows: StockHistoryRowDto[];
 }

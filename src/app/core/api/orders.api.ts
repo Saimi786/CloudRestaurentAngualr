@@ -36,6 +36,21 @@ export class OrdersApi {
     return this.http.delete<OrderDto>(`${this.base}/${orderId}/lines/${lineId}`);
   }
 
+  /** Change a line's quantity in place, keeping its modifiers and any price override. */
+  setLineQuantity(orderId: string, lineId: string, quantity: number): Observable<OrderDto> {
+    return this.http.put<OrderDto>(`${this.base}/${orderId}/lines/${lineId}/quantity`, { quantity });
+  }
+
+  /** Attach a customer to an open ticket, or pass null to go back to a walk-in. */
+  setCustomer(orderId: string, customerId: string | null): Observable<OrderDto> {
+    return this.http.put<OrderDto>(`${this.base}/${orderId}/customer`, { customerId });
+  }
+
+  /** Empty the cart but keep the ticket open. */
+  clearLines(orderId: string): Observable<OrderDto> {
+    return this.http.delete<OrderDto>(`${this.base}/${orderId}/lines`);
+  }
+
   addPayment(orderId: string, body: AddPaymentRequest): Observable<OrderDto> {
     return this.http.post<OrderDto>(`${this.base}/${orderId}/payments`, body);
   }
@@ -56,8 +71,13 @@ export class OrdersApi {
     return this.http.get<RewardRedemptionPreviewDto>(`${this.base}/${orderId}/redeem-preview`);
   }
 
-  close(orderId: string): Observable<OrderDto> {
-    return this.http.post<OrderDto>(`${this.base}/${orderId}/close`, {});
+  /**
+   * Finalise the ticket. `onCredit` closes it with money still owing, charged to the
+   * customer's account instead of collected now.
+   */
+  close(orderId: string, onCredit = false): Observable<OrderDto> {
+    const params = onCredit ? new HttpParams().set('onCredit', true) : undefined;
+    return this.http.post<OrderDto>(`${this.base}/${orderId}/close`, {}, { params });
   }
 
   voidOrder(orderId: string): Observable<OrderDto> {

@@ -9,6 +9,7 @@ import {
   PurchaseOrderStatus,
   PurchaseOrderSummaryDto,
   ReceivePurchaseOrderRequest,
+  RecordPurchaseRequest,
   SupplierBillDto,
   SupplierBillPaymentMethod,
   SupplierBillStatus,
@@ -32,6 +33,14 @@ export class PurchaseOrdersApi {
 
   get(id: string): Observable<PurchaseOrderDto> {
     return this.http.get<PurchaseOrderDto>(`${this.base}/${id}`);
+  }
+
+  /**
+   * Record a purchase in one action — raise it, and when the goods are already here,
+   * receive and (part-)pay it in the same request.
+   */
+  record(body: RecordPurchaseRequest): Observable<PurchaseOrderDto> {
+    return this.http.post<PurchaseOrderDto>(`${this.base}/record`, body);
   }
 
   create(body: CreatePurchaseOrderRequest): Observable<PurchaseOrderDto> {

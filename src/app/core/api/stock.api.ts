@@ -3,14 +3,26 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
-  RecordStockMovementRequest, StockBalanceDto, StockMovementDto, StockMovementType,
-  StockTransferResultDto, TransferStockRequest
+  ProductStockHistoryDto,
+  RecordStockMovementRequest,
+  StockBalanceDto,
+  StockMovementDto,
+  StockMovementType,
+  StockTransferResultDto,
+  TransferStockRequest
 } from '../models';
 
 @Injectable({ providedIn: 'root' })
 export class StockApi {
   private readonly http = inject(HttpClient);
   private readonly base = `${environment.apiBaseUrl}/stock`;
+
+  /** Every movement that touched one product, with the level it left behind. */
+  history(productId: string, branchId?: string): Observable<ProductStockHistoryDto> {
+    let params = new HttpParams();
+    if (branchId) params = params.set('branchId', branchId);
+    return this.http.get<ProductStockHistoryDto>(`${this.base}/history/${productId}`, { params });
+  }
 
   balances(opts: { branchId?: string; productId?: string; search?: string } = {}): Observable<StockBalanceDto[]> {
     let params = new HttpParams();

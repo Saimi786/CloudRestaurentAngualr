@@ -1,9 +1,8 @@
-import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { Observable, tap } from 'rxjs';
-import { environment } from '../../../environments/environment';
+import { Observable } from 'rxjs';
 import { BranchesApi } from '../api/branches.api';
 import { AuthService } from '../auth/auth.service';
+import { VerticalService } from '../vertical/vertical.service';
 
 /**
  * One picked branch is the "active operating location" for the signed-in user.
@@ -34,8 +33,8 @@ const STORAGE_KEY = 'cr.activeBranch';
 
 @Injectable({ providedIn: 'root' })
 export class ActiveLocationService {
-  private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthService);
+  private readonly vertical = inject(VerticalService);
   private readonly branchesApi = inject(BranchesApi);
 
   private readonly _options = signal<ActiveLocationOption[]>([]);
@@ -57,19 +56,16 @@ export class ActiveLocationService {
    * subsequent calls just refresh the list.
    */
   load(): Observable<ActiveLocationOption[]> {
-    const isSuperAdmin = this.auth.hasRole('SuperAdmin');
-    const url = isSuperAdmin
-      ? `${environment.apiBaseUrl}/platform/branches`
-      : null;
-
-    if (url) {
-      return this.http.get<ActiveLocationOption[]>(url).pipe(
-        tap(list => this.applyOptions(list))
-      ) as unknown as Observable<ActiveLocationOption[]>;
-    }
-
-    // Non-SuperAdmin path: use the existing /branches list (already scoped server-side).
-    const tenantName = this.auth.user()?.tenantId ?? '';
+    // Always the signed-in tenant's own branches — /branches is scoped server-side by the
+    // JWT's tenant plus the global query filter.
+    //
+    // This used to load every branch of every tenant for a SuperAdmin. That let an
+    // operator pick another business's outlet while their token still said this business,
+    // leaving the app asking tenant A for branch B's data — empty screens and no clue
+    // why. A platform operator changes business through Platform → quick login, which
+    // actually swaps the token; this picker only ever moves between outlets of the
+    // business you're currently in.
+    const tenantId = this.auth.user()?.tenantId ?? '';
     return new Observable(sub => {
       this.branchesApi.list().subscribe({
         next: list => {
@@ -77,8 +73,8 @@ export class ActiveLocationService {
             .filter(b => b.isActive)
             .map(b => ({
               branchId: b.id,
-              tenantId: tenantName,
-              tenantName: 'Your tenant',
+              tenantId,
+              tenantName: this.vertical.tenant()?.name ?? 'Your business',
               branchName: b.name,
               branchCode: b.code,
               city: b.location?.city ?? null,
