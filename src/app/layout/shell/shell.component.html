@@ -7,6 +7,11 @@
         <span class="brand-sub">{{ vertical.verticalLabel() }}</span>
       </div>
     </div>
+    @if (auth.isRiderOnly()) {
+    <nav>
+      <a routerLink="/deliveries" routerLinkActive="active"><span class="ico">🛵</span>My deliveries</a>
+    </nav>
+    } @else {
     <nav>
       <a routerLink="/pos" routerLinkActive="active"><span class="ico">🛒</span>POS</a>
       @if (vertical.can('kitchen')) {
@@ -93,6 +98,7 @@
       <!-- Platform section removed from the sidebar — SuperAdmin reaches
            the Platform area via the ⚡ button in the top bar. -->
     </nav>
+    }
   </aside>
 
   <div class="main">

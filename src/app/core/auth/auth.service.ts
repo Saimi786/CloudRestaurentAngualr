@@ -23,6 +23,12 @@ export class AuthService {
   });
   readonly user = computed(() => this._state());
 
+  constructor() {
+    setInterval(() => this.renewIfNeeded(), 60_000);
+    // A laptop lid opened after a break: don't wait for the next tick.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.renewIfNeeded(); });
+  }
+
   private readonly _impersonating = signal<string | null>(this.loadOriginLabel());
   /** Label of the location being supported, or null when this is the operator's own session. */
   readonly impersonating = this._impersonating.asReadonly();
@@ -38,6 +44,32 @@ export class AuthService {
         this.clearImpersonation();
         this.persist(res);
       }));
+  }
+
+  private renewing = false;
+
+  /**
+   * Keep a session in use alive. Called on a timer; swaps the token for a fresh one once
+   * it is within 20 minutes of running out. A till left closed past expiry is not
+   * renewed — that is what the expiry is for — and neither is one the server has held
+   * open for longer than it allows.
+   */
+  renewIfNeeded(): void {
+    const s = this._state();
+    if (!s || this.renewing) return;
+    const left = s.expiresAt.getTime() - Date.now();
+    if (left <= 0 || left > 20 * 60_000) return;
+    this.renewing = true;
+    this.http.post<LoginResponse>(`${environment.apiBaseUrl}/auth/renew`, {}).subscribe({
+      next: res => {
+        this.renewing = false;
+        // Signed out, or switched account, while the request was in flight.
+        if (this._state()?.userId === res.userId) this.persist(res);
+      },
+      // Unreachable server: try again on the next tick. A refusal signs out via the
+      // interceptor like any other 401.
+      error: () => { this.renewing = false; }
+    });
   }
 
   logout(): void {
@@ -93,6 +125,15 @@ export class AuthService {
 
   hasRole(role: string): boolean {
     return this._state()?.roles.includes(role) ?? false;
+  }
+
+  /**
+   * Someone whose only job is delivering. They get their own run and nothing else:
+   * the server would refuse them the rest anyway, and a menu full of dead ends is no help.
+   */
+  isRiderOnly(): boolean {
+    const roles = this._state()?.roles ?? [];
+    return roles.length > 0 && roles.every(r => r === 'Rider');
   }
 
   /** True when the user has unrestricted branch access (SuperAdmin / TenantAdmin). */

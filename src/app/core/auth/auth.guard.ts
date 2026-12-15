@@ -3,9 +3,12 @@ import { CanActivateFn, Router } from '@angular/router';
 import { ConnectivityService } from '../offline/connectivity.service';
 import { AuthService } from './auth.service';
 
-export const authGuard: CanActivateFn = () => {
+export const authGuard: CanActivateFn = (_route, state) => {
   const auth = inject(AuthService);
   const router = inject(Router);
+
+  if (auth.user() && auth.isRiderOnly() && !state.url.startsWith('/deliveries'))
+    return router.createUrlTree(['/deliveries']);
 
   if (auth.isAuthenticated()) return true;
 

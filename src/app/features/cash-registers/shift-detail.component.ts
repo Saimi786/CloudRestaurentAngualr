@@ -5,6 +5,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { CashRegistersApi } from '../../core/api/cash-registers.api';
 import { applyServerErrors, userMessage } from '../../core/errors/problem-details.helper';
 import { CashRegisterShiftDto, ShiftMovementType, ShiftStatus } from '../../core/models';
+import { LocalOrdersService } from '../../core/offline/local-orders.service';
 import { NotificationService } from '../../core/notifications/notification.service';
 
 @Component({
@@ -179,6 +180,7 @@ import { NotificationService } from '../../core/notifications/notification.servi
 })
 export class ShiftDetailComponent {
   private readonly api = inject(CashRegistersApi);
+  private readonly localSales = inject(LocalOrdersService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly fb = inject(FormBuilder);
@@ -259,6 +261,13 @@ export class ShiftDetailComponent {
   close(): void {
     if (this.closeForm.invalid) { this.closeForm.markAllAsTouched(); return; }
     const s = this.shift(); if (!s) return;
+    // Sales still on this device have their cash in the drawer but not in this shift's
+    // figures yet; closing now would show the drawer over by that much.
+    const waiting = this.localSales.waiting();
+    if (waiting > 0 && !confirm(
+      `${waiting} offline sale${waiting === 1 ? ' has' : 's have'} not reached the server yet, so ` +
+      `the cash from ${waiting === 1 ? 'it' : 'them'} is not in this shift's expected total. ` +
+      `Close anyway? It is better to wait until the till shows no sales to send.`)) return;
     if (!confirm(`Close shift for ${s.cashRegisterCode}? This is final.`)) return;
 
     const raw = this.closeForm.getRawValue();

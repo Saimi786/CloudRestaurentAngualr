@@ -889,7 +889,7 @@ import { VerticalService } from '../../core/vertical/vertical.service';
                   <label class="mod-option">
                     <input type="checkbox"
                            [checked]="picker.selected.has(m.id)"
-                           (change)="toggleModifier(m.id, $any($event.target).checked, g.maxSelect)" />
+                           (change)="toggleModifier(m.id, $any($event.target).checked, g.maxSelect, $any($event.target))" />
                     <span>{{ m.name }}</span>
                     @if (m.priceAdjustmentAmount > 0) {
                       <span class="mono muted">+{{ m.priceAdjustmentAmount | number:'1.2-2' }}</span>
@@ -2631,10 +2631,23 @@ export class PosComponent {
     }});
   }
 
-  toggleModifier(modifierId: string, checked: boolean, maxSelectInGroup: number): void {
+  toggleModifier(modifierId: string, checked: boolean, maxSelectInGroup: number, box?: HTMLInputElement): void {
     const picker = this.modifierPicker();
     if (!picker) return;
     const next = new Set(picker.selected);
+    if (checked && maxSelectInGroup > 0) {
+      const siblings = picker.groups.find(g => g.modifiers.some(m => m.id === modifierId))
+        ?.modifiers.map(m => m.id).filter(id => id !== modifierId) ?? [];
+      const chosen = siblings.filter(id => next.has(id));
+      if (maxSelectInGroup === 1) {
+        // "Pick one": choosing another swaps it, the way a cashier expects.
+        chosen.forEach(id => next.delete(id));
+      } else if (chosen.length >= maxSelectInGroup) {
+        if (box) box.checked = false;
+        this.notify.info(`Only ${maxSelectInGroup} can be chosen here.`);
+        return;
+      }
+    }
     if (checked) next.add(modifierId); else next.delete(modifierId);
     this.modifierPicker.set({ ...picker, selected: next });
   }
@@ -2644,6 +2657,13 @@ export class PosComponent {
   confirmModifierPick(): void {
     const picker = this.modifierPicker();
     if (!picker) return;
+    for (const g of picker.groups) {
+      const need = Math.max(g.minSelect, g.isRequired ? 1 : 0);
+      if (g.modifiers.filter(m => picker.selected.has(m.id)).length < need) {
+        this.notify.error(`Choose ${need === 1 ? 'an option' : `at least ${need}`} for "${g.name}".`);
+        return;
+      }
+    }
     this.addLine(picker.product, [...picker.selected]);
     this.modifierPicker.set(null);
   }
