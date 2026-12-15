@@ -39,7 +39,10 @@ export class ReportsApi {
   private base = `${environment.apiBaseUrl}/reports`;
 
   salesSummary(from: string, to: string, branchId?: string): Observable<SalesSummaryDto> {
-    const params: Record<string, string> = { from, to };
+    // The offset lets the server cut the sales into days on this PC's clock.
+    const params: Record<string, string> = {
+      from, to, utcOffsetMinutes: String(-new Date().getTimezoneOffset())
+    };
     if (branchId) params['branchId'] = branchId;
     return this.http.get<SalesSummaryDto>(`${this.base}/sales-summary`, { params });
   }

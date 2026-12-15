@@ -403,11 +403,12 @@ import { VerticalService } from '../../../core/vertical/vertical.service';
             <div class="step-num">6</div>
             <div class="step-meta">
               @if (vertical.can('kot')) {
-                <span class="step-eyebrow">Step 6 · POS &amp; kitchen printing</span>
-                <h2 class="step-title">How it rings up and prints</h2>
+                <span class="step-eyebrow">Step 6 · POS behaviour</span>
+                <h2 class="step-title">How it rings up</h2>
                 <p class="step-sub">
-                  "Merge" controls whether the POS stacks duplicates; KOT toggles decide which kitchen printer
-                  gets the line. Configure devices in <strong>Settings → Printers</strong>.
+                  "Merge" controls whether the POS stacks duplicates. Which kitchen station makes this item
+                  (and so where its slip prints) comes from its <strong>category</strong> — set it under
+                  Catalog → Categories.
                 </p>
               } @else {
                 <span class="step-eyebrow">Step 6 · POS behaviour</span>
@@ -426,18 +427,6 @@ import { VerticalService } from '../../../core/vertical/vertical.service';
                 <span class="dot"></span>
                 Merge item on POS
               </label>
-              @if (vertical.can('kot')) {
-                <label class="toggle-pill" [class.on]="form.controls.printOnKot1.value">
-                  <input type="checkbox" formControlName="printOnKot1" />
-                  <span class="dot"></span>
-                  Print on KOT 1
-                </label>
-                <label class="toggle-pill" [class.on]="form.controls.printOnKot2.value">
-                  <input type="checkbox" formControlName="printOnKot2" />
-                  <span class="dot"></span>
-                  Print on KOT 2
-                </label>
-              }
             </div>
             <p class="card-foot-note">
               With <em>Merge item</em> off, ringing the same product twice adds two separate rows on the ticket
@@ -1324,9 +1313,6 @@ export class ProductEditComponent {
       { label: 'Stock', on: !!v.isStockTracked },
       { label: 'Oversell', on: !!v.allowNegativeStock },
       { label: 'Merge', on: !!v.mergeItem },
-      ...(this.vertical.can('kot')
-        ? [{ label: 'KOT 1', on: !!v.printOnKot1 }, { label: 'KOT 2', on: !!v.printOnKot2 }]
-        : []),
     ];
   });
 

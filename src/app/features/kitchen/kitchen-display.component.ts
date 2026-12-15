@@ -29,13 +29,16 @@ import { environment } from '../../../environments/environment';
           <option [value]="s.id">{{ s.name }}</option>
         }
       </select>
-      <span class="muted">{{ activeTickets().length }} active</span>
+      <span class="muted">{{ visibleTickets().length }} active</span>
+      @if (stationId) {
+        <label class="show-done"><input type="checkbox" [ngModel]="showDone()" (ngModelChange)="showDone.set($event)" /> Show done</label>
+      }
       <span class="connection" [class.connected]="connected()">{{ connected() ? '● live' : '○ offline' }}</span>
     </div>
 
     <div class="ticket-grid">
-      @for (t of activeTickets(); track t.id) {
-        <div class="ticket" [class.urgent]="t.minutesOpen >= 15"
+      @for (t of visibleTickets(); track t.id) {
+        <div class="ticket" [class.urgent]="t.minutesOpen >= 15" [class.cancel]="t.isCancellation"
                             [class.s-pending]="t.status === 0"
                             [class.s-preparing]="t.status === 1"
                             [class.s-ready]="t.status === 2">
@@ -44,6 +47,8 @@ import { environment } from '../../../environments/environment';
               <div class="ticket-table">{{ t.tableCode || t.orderTypeName }}</div>
               <div class="ticket-meta muted">
                 @if (t.orderNumber) { <span class="order-no">{{ t.orderNumber }}</span> · }
+                @if (t.isCancellation) { <span class="tag-cancel">CANCEL</span> · }
+                @else if (t.sequence > 1) { <span class="tag-addon">ADD-ON</span> · }
                 {{ t.openedAt | date:'shortTime' }} · {{ t.minutesOpen }}m
                 @if (!stationId && t.involvedStationIds.length > 1) {
                   · <span class="station-progress">{{ t.bumpedStationIds.length }}/{{ t.involvedStationIds.length }} bumped</span>
@@ -55,8 +60,8 @@ import { environment } from '../../../environments/environment';
 
           <ul class="ticket-lines">
             @for (line of t.lines; track $index) {
-              <li>
-                <strong>{{ line.quantity }}× {{ line.productName }}</strong>
+              <li [class.removed]="line.quantity < 0">
+                <strong>{{ line.quantity < 0 ? 'REMOVE ' + (-line.quantity) : line.quantity }}× {{ line.productName }}</strong>
                 @if (line.kitchenStationName && !stationId) {
                   <span class="station-tag">{{ line.kitchenStationName }}</span>
                 }
@@ -75,10 +80,12 @@ import { environment } from '../../../environments/environment';
               @if (isBumpedByThisStation(t)) {
                 <button class="btn big" (click)="bump(t, true)">Un-bump</button>
               } @else {
-                <button class="btn btn-primary big" (click)="bump(t, false)">✓ Bump (mark ready for this station)</button>
+                <button class="btn btn-primary big" (click)="bump(t, false)">{{ t.isCancellation ? '✓ Noted' : '✓ Done' }}</button>
               }
             } @else {
-              @if (t.status === 0) {
+              @if (t.isCancellation) {
+                <button class="btn btn-primary big" (click)="advance(t, 3)">✓ Noted</button>
+              } @else if (t.status === 0) {
                 <button class="btn btn-primary big" (click)="advance(t, 1)">Start preparing</button>
               } @else if (t.status === 1) {
                 <button class="btn btn-primary big" (click)="advance(t, 2)">Mark ready</button>
@@ -90,7 +97,7 @@ import { environment } from '../../../environments/environment';
         </div>
       }
       @if (activeTickets().length === 0 && !loading()) {
-        <div class="empty">No active tickets. New orders will appear here in real time.</div>
+        <div class="empty">Nothing to make. Orders appear here when the till sends them to the kitchen.</div>
       }
     </div>
   `,
@@ -104,6 +111,11 @@ import { environment } from '../../../environments/environment';
     .kds-toolbar select { padding: 0.45rem 0.7rem; border: 1px solid #d1d5db; border-radius: 6px; }
     .kds-toolbar .muted { margin-left: auto; }
     .connection { font-size: 0.8rem; color: #9ca3af; }
+    .show-done { font-size: 0.85rem; display: flex; align-items: center; gap: 0.3rem; }
+    .ticket.cancel { border-color: #dc2626 !important; background: #fef2f2 !important; }
+    .tag-cancel { color: #b91c1c; font-weight: 700; }
+    .tag-addon { color: #b45309; font-weight: 700; }
+    li.removed strong { color: #b91c1c; }
     .connection.connected { color: #166534; }
 
     .ticket-grid {
@@ -170,6 +182,20 @@ export class KitchenDisplayComponent implements OnDestroy {
   protected readonly stations = signal<KitchenStationDto[]>([]);
   protected readonly activeTickets = signal<KitchenTicketDto[]>([]);
   protected readonly loading = signal(true);
+  protected readonly showDone = signal(false);
+  private readonly stationSignal = signal('');
+
+  /**
+   * On a station's own screen a ticket leaves once that station has done its part;
+   * "Show done" brings them back for a mistaken tap. The all-stations view keeps
+   * every ticket until it is served.
+   */
+  protected readonly visibleTickets = computed(() => {
+    const station = this.stationSignal();
+    const all = this.activeTickets();
+    if (!station || this.showDone()) return all;
+    return all.filter(t => !t.bumpedStationIds.includes(station));
+  });
   protected readonly connected = signal(false);
   protected branchId = '';
   protected stationId = '';
@@ -205,6 +231,7 @@ export class KitchenDisplayComponent implements OnDestroy {
   async onBranchChange(): Promise<void> {
     // Reset station selection when branch changes — stations are branch-scoped.
     this.stationId = '';
+    this.stationSignal.set('');
     if (this.hub) await this.hub.stop();
     this.reload();
     await this.connectHub();
@@ -236,6 +263,7 @@ export class KitchenDisplayComponent implements OnDestroy {
   }
 
   reload(): void {
+    this.stationSignal.set(this.stationId);
     if (!this.branchId) return;
     this.loading.set(true);
     this.api.list({

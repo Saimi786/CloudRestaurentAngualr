@@ -15,7 +15,7 @@ import { offlineDb } from './offline-db';
 const CACHEABLE = [
   /^\/products(\/[^/]+\/modifier-groups|\/modifier-group-map)?$/, /^\/categories$/, /^\/modifier-groups(\/[^/]+)?$/,
   /^\/tax-rates$/, /^\/branches(\/[^/]+)?$/, /^\/tables$/, /^\/tenants\/current$/,
-  /^\/settings/, /^\/orders\/service-staff$/
+  /^\/settings/, /^\/orders\/service-staff$/, /^\/kitchen-stations$/
 ];
 
 export const offlineInterceptor: HttpInterceptorFn = (req, next) => {

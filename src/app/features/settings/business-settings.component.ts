@@ -4,6 +4,7 @@ import { SettingsApi } from '../../core/api/settings.api';
 import { TaxRatesApi } from '../../core/api/tax-rates.api';
 import { applyServerErrors, userMessage } from '../../core/errors/problem-details.helper';
 import { BusinessSettingsDto, TaxRateDto } from '../../core/models';
+import { RouterLink } from '@angular/router';
 import { PrintAgentService } from '../../core/printing/print-agent.service';
 import { NotificationService } from '../../core/notifications/notification.service';
 
@@ -12,7 +13,7 @@ type Tab = 'general' | 'tax' | 'rewards' | 'prefixes' | 'pos' | 'printers';
 @Component({
   selector: 'app-business-settings',
   standalone: true,
-  imports: [ReactiveFormsModule],
+  imports: [ReactiveFormsModule, RouterLink],
   template: `
     <div class="page-header">
       <div>
@@ -201,54 +202,26 @@ type Tab = 'general' | 'tax' | 'rewards' | 'prefixes' | 'pos' | 'printers';
 
           @case ('printers') {
             <h3>Printers</h3>
-            <p class="muted">
-              The printer each kitchen slip goes to, named exactly as Windows names it on the till's PC — or
-              <code>tcp://192.168.1.50:9100</code> for a network printer that isn't installed there. Each
-              product's KOT toggles decide which slip it lands on. Receipts always print from the browser,
-              on the PC's default printer.
-            </p>
             @if (agent.printers(); as found) {
               <p class="agent-ok">
                 ✓ Print agent is running on this PC — {{ found.length }} printer{{ found.length === 1 ? '' : 's' }} found.
-                Pick each from the list as you type.
               </p>
             } @else {
               <p class="agent-off">
-                The print agent is not running on this PC, so slips open in the browser's print window and go to
-                whichever printer you pick there. Start the agent to send kitchen slips straight to the kitchen printer.
+                The print agent is not running on this PC, so kitchen slips open in the browser's print window and go to
+                whichever printer you pick there. Start the agent to send them straight to the kitchen's printer.
                 <button type="button" class="btn" (click)="agent.refresh()">Check again</button>
               </p>
             }
-            <datalist id="agent-printers">
-              @for (p of agent.printers() ?? []; track p) { <option [value]="p"></option> }
-            </datalist>
-            <div class="form-row">
-              <div class="field" [class.invalid]="invalid('kot1PrinterName')">
-                <label>KOT 1 printer</label>
-                <div class="printer-pick">
-                  <input formControlName="kot1PrinterName" maxlength="100" list="agent-printers" placeholder="e.g. Kitchen-Main" />
-                  <button type="button" class="btn" [disabled]="!agent.available() || !form.controls.kot1PrinterName.value"
-                          (click)="testPrint('kot1PrinterName', 'KOT 1')">Test</button>
-                </div>
-                <small class="muted">Used by products with <em>Print on KOT 1</em> enabled.</small>
-              </div>
-              <div class="field" [class.invalid]="invalid('kot2PrinterName')">
-                <label>KOT 2 printer</label>
-                <div class="printer-pick">
-                  <input formControlName="kot2PrinterName" maxlength="100" list="agent-printers" placeholder="e.g. Bar / Cold Station" />
-                  <button type="button" class="btn" [disabled]="!agent.available() || !form.controls.kot2PrinterName.value"
-                          (click)="testPrint('kot2PrinterName', 'KOT 2')">Test</button>
-                </div>
-                <small class="muted">Used by products with <em>Print on KOT 2</em> enabled.</small>
-              </div>
-            </div>
-            <div class="form-row">
-              <div class="field" [class.invalid]="invalid('receiptPrinterName')">
-                <label>Receipt printer</label>
-                <input formControlName="receiptPrinterName" maxlength="100" placeholder="e.g. Front-Counter" />
-                <small class="muted">Used for customer receipts, KOTs print to the kitchen slots above.</small>
-              </div>
-            </div>
+            <p class="muted">
+              <strong>Kitchen slips.</strong> Each kitchen station has its own printer. Set it under
+              <a routerLink="/restaurant/kitchen-stations">Restaurant → Kitchen Stations</a>, then assign each category
+              to its station under <a routerLink="/catalog/categories">Catalog → Categories</a>. An item whose category
+              has no station prints at the first station.
+            </p>
+            <p class="muted">
+              <strong>Receipts</strong> print from the browser, on the default printer of the PC the till runs on.
+            </p>
           }
         }
       </form>
@@ -278,22 +251,6 @@ export class BusinessSettingsComponent {
   private readonly taxApi = inject(TaxRatesApi);
   private readonly notify = inject(NotificationService);
   protected readonly agent = inject(PrintAgentService);
-
-  protected testPrint(control: 'kot1PrinterName' | 'kot2PrinterName', label: string): void {
-    const printer = (this.form.controls[control].value ?? '').trim();
-    if (!printer) return;
-    this.agent.print(printer, [
-      { text: label, bold: true, size: 2, align: 'center' },
-      { text: 'Test slip', align: 'center' },
-      { rule: true },
-      { text: '1 x Sample item', bold: true, size: 1 },
-      { text: '   + Sample option' },
-      { rule: true },
-      { text: new Date().toLocaleString(), align: 'right' }
-    ]).then(
-      () => this.notify.success(`Test slip sent to "${printer}".`),
-      (e: Error) => this.notify.error(e.message));
-  }
 
   protected readonly tabs: { key: Tab; label: string }[] = [
     { key: 'general', label: 'General' },

@@ -37,19 +37,20 @@ import { NotificationService } from '../../../core/notifications/notification.se
 
     <table class="data-table">
       <thead>
-        <tr><th>Order</th><th>Name</th><th>Branch</th><th>Description</th><th>Status</th><th></th></tr>
+        <tr><th>Order</th><th>Name</th><th>Branch</th><th>Slip printer</th><th>Description</th><th>Status</th><th></th></tr>
       </thead>
       <tbody>
         @if (loading()) {
-          <tr><td colspan="6" class="empty">Loading…</td></tr>
+          <tr><td colspan="7" class="empty">Loading…</td></tr>
         } @else if (rows().length === 0) {
-          <tr><td colspan="6" class="empty">No stations yet.</td></tr>
+          <tr><td colspan="7" class="empty">No stations yet. Without stations the whole order prints as one "Kitchen" slip in the browser's print window.</td></tr>
         } @else {
           @for (s of rows(); track s.id) {
             <tr [class.inactive]="!s.isActive">
               <td>{{ s.displayOrder }}</td>
               <td>{{ s.name }}</td>
               <td class="muted">{{ s.branchName }}</td>
+              <td class="muted">{{ s.printerName || 'None (screen only)' }}</td>
               <td class="muted">{{ s.description || '—' }}</td>
               <td>
                 <span class="badge" [class.badge-active]="s.isActive" [class.badge-inactive]="!s.isActive">

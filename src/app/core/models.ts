@@ -291,6 +291,8 @@ export interface KitchenStationDto {
   displayOrder: number;
   description: string | null;
   isActive: boolean;
+  /** Where this station's slips print: a Windows printer name on the till's PC, or tcp://host:port. */
+  printerName: string | null;
 }
 
 export interface CreateKitchenStationRequest {
@@ -298,6 +300,7 @@ export interface CreateKitchenStationRequest {
   name: string;
   displayOrder: number;
   description: string | null;
+  printerName: string | null;
 }
 
 export interface UpdateKitchenStationRequest {
@@ -305,6 +308,7 @@ export interface UpdateKitchenStationRequest {
   name: string;
   displayOrder: number;
   description: string | null;
+  printerName: string | null;
 }
 
 export interface UnitGroupDto {
@@ -816,8 +820,9 @@ export interface KotSlipDto {
   station: number;
   name: string;
   lines: KotLineDto[];
-  /** The printer set for this station in Settings, or null when none is. */
+  /** The station's printer, or null when it has none. */
   printerName?: string | null;
+  stationId?: string | null;
 }
 
 export interface KotDto {
@@ -883,6 +888,8 @@ export interface OrderDto {
   serviceStaffName: string | null;
   /** Where a delivery order is going; null until an address is recorded. */
   delivery: OrderDeliveryDto | null;
+  /** The kitchen is owed a slip no till has printed yet (an item taken off after it was sent…). */
+  kitchenSlipPending?: boolean;
 }
 
 export interface OrderDeliveryDto {
@@ -988,6 +995,10 @@ export interface KitchenTicketDto {
   involvedStationIds: string[];
   bumpedStationIds: string[];
   lines: KitchenTicketLineDto[];
+  /** Which send of the order this is: 1 = first, 2+ = added later. */
+  sequence: number;
+  /** Every line is a removal: the kitchen is being told to stop. */
+  isCancellation: boolean;
 }
 
 // Cash Registers / Shifts -----------------------------------------
@@ -1427,6 +1438,9 @@ export interface SalesByDayRow {
   tax: number;
   discount: number;
   grand: number;
+  /** When the first and last sale of the day were closed. */
+  firstSaleAt?: string | null;
+  lastSaleAt?: string | null;
 }
 
 export interface SalesSummaryDto {

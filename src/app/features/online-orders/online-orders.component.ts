@@ -6,6 +6,8 @@ import QRCode from 'qrcode';
 import { ActiveLocationService } from '../../core/active-location/active-location.service';
 import { BranchesApi } from '../../core/api/branches.api';
 import { OnlineOrdersApi } from '../../core/api/online-orders.api';
+import { OrdersApi } from '../../core/api/orders.api';
+import { PrintAgentService } from '../../core/printing/print-agent.service';
 import { TablesApi } from '../../core/api/tables.api';
 import { AuthService } from '../../core/auth/auth.service';
 import { userMessage } from '../../core/errors/problem-details.helper';
@@ -148,6 +150,8 @@ export class OnlineOrdersComponent implements OnDestroy {
   private readonly auth = inject(AuthService);
   private readonly notify = inject(NotificationService);
   private readonly router = inject(Router);
+  private readonly ordersApi = inject(OrdersApi);
+  private readonly printAgent = inject(PrintAgentService);
 
   protected readonly canSwitch = ['SuperAdmin', 'TenantAdmin', 'BranchManager'].some(r => this.auth.hasRole(r));
   protected readonly rows = signal<OnlineOrderRequestDto[]>([]);
@@ -223,9 +227,35 @@ export class OnlineOrdersComponent implements OnDestroy {
       next: a => {
         this.busyId.set(null);
         this.notify.success(`Accepted${a.orderNumber ? ' as ' + a.orderNumber : ''}. It is on the kitchen's screen.`);
+        if (a.orderId) this.printKitchenSlips(a.orderId);
         this.reload(true);
       },
       error: err => { this.busyId.set(null); this.notify.error(userMessage(err)); }
+    });
+  }
+
+  /**
+   * With the print agent on this PC the accepted order's slips go straight to the
+   * station printers. Without it the slip stays owed, and the till shows it waiting on
+   * the order's Kitchen button.
+   */
+  private printKitchenSlips(orderId: string): void {
+    if (!this.printAgent.available()) {
+      this.notify.info('To print its kitchen slip, open the order on the till and press Kitchen.');
+      return;
+    }
+    this.ordersApi.kot(orderId, false).subscribe({
+      next: async kot => {
+        for (const slip of kot.slips) {
+          if (!slip.printerName) {
+            this.notify.error(`${slip.name} has no printer set, so its slip was not printed. Reprint it from the till.`);
+            continue;
+          }
+          try { await this.printAgent.print(slip.printerName, this.printAgent.kotLines(kot, slip)); }
+          catch (e) { this.notify.error(`${slip.name} slip did not print: ${(e as Error).message} Reprint it from the till.`); }
+        }
+      },
+      error: err => this.notify.error(userMessage(err))
     });
   }
 

@@ -136,6 +136,16 @@ export class AuthService {
     return roles.length > 0 && roles.every(r => r === 'Rider');
   }
 
+  /**
+   * Whether this person's job uses a part of the back office. The menu shows only those
+   * parts: the server refuses the rest anyway, and a screen that opens only to say
+   * "403" teaches staff that the system is broken. Mirrors the role checks on the API.
+   */
+  sees(area: NavArea): boolean {
+    const roles = this._state()?.roles ?? [];
+    return roles.some(r => (NAV_ACCESS[r] ?? []).includes(area) || NAV_ACCESS[r]?.[0] === '*');
+  }
+
   /** True when the user has unrestricted branch access (SuperAdmin / TenantAdmin). */
   canAccessAllBranches(): boolean {
     const roles = this._state()?.roles ?? [];
@@ -182,3 +192,20 @@ export class AuthService {
     }
   }
 }
+
+export type NavArea =
+  | 'pos' | 'kitchen' | 'catalog' | 'eightySix' | 'floorSetup' | 'reservations' | 'onlineOrders' | 'deliveries'
+  | 'quotations' | 'customers' | 'suppliers' | 'inventory' | 'purchases' | 'paySuppliers' | 'customerReceipts'
+  | 'cash' | 'reports' | 'admin';
+
+const NAV_ACCESS: Record<string, (NavArea | '*')[]> = {
+  SuperAdmin: ['*'],
+  TenantAdmin: ['*'],
+  BranchManager: ['pos', 'kitchen', 'catalog', 'eightySix', 'floorSetup', 'reservations', 'onlineOrders', 'deliveries',
+    'quotations', 'customers', 'suppliers', 'inventory', 'purchases', 'paySuppliers', 'customerReceipts', 'cash', 'reports'],
+  Cashier: ['pos', 'reservations', 'onlineOrders', 'deliveries', 'quotations', 'customers', 'customerReceipts', 'cash'],
+  Waiter: ['pos', 'reservations', 'onlineOrders'],
+  KitchenStaff: ['kitchen', 'eightySix'],
+  InventoryManager: ['catalog', 'eightySix', 'suppliers', 'inventory', 'purchases'],
+  Rider: []
+};

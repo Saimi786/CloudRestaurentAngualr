@@ -13,7 +13,6 @@ import { VerticalService } from '../../core/vertical/vertical.service';
 import { NotificationService } from '../../core/notifications/notification.service';
 
 function startOfDay(d: Date): Date { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
-function isoDate(d: Date): string { return d.toISOString(); }
 
 @Component({
   selector: 'app-reports-page',
@@ -30,12 +29,12 @@ function isoDate(d: Date): string { return d.toISOString(); }
     <div class="panel">
       <div class="form-row">
         <div class="field">
-          <label>From</label>
-          <input type="date" [(ngModel)]="fromDate" />
+          <label>From (date &amp; time)</label>
+          <input type="datetime-local" [(ngModel)]="fromDate" />
         </div>
         <div class="field">
-          <label>To (exclusive)</label>
-          <input type="date" [(ngModel)]="toDate" />
+          <label>To (date &amp; time)</label>
+          <input type="datetime-local" [(ngModel)]="toDate" />
         </div>
         <div class="field" style="align-self:end;">
           <button class="btn btn-primary" (click)="loadAll()" [disabled]="loading()">
@@ -43,6 +42,19 @@ function isoDate(d: Date): string { return d.toISOString(); }
           </button>
         </div>
       </div>
+      <div class="quick">
+        <button class="btn btn-sm" type="button" (click)="quick('today')">Today</button>
+        <button class="btn btn-sm" type="button" (click)="quick('yesterday')">Yesterday</button>
+        <button class="btn btn-sm" type="button" (click)="quick('week')">Last 7 days</button>
+        <button class="btn btn-sm" type="button" (click)="quick('month')">Last 30 days</button>
+      </div>
+      @if (shown(); as r) {
+        <p class="range-line">
+          Showing <strong>{{ r.from | date:'EEE, d MMM y, h:mm a' }}</strong>
+          to <strong>{{ r.to | date:'EEE, d MMM y, h:mm a' }}</strong>
+          <span class="muted"> · run at {{ r.at | date:'d MMM y, h:mm a' }}</span>
+        </p>
+      }
     </div>
 
     <div class="grid-2">
@@ -66,6 +78,7 @@ function isoDate(d: Date): string { return d.toISOString(); }
             <thead>
               <tr>
                 <th>Day</th>
+                <th>First – last sale</th>
                 <th style="text-align:right;">Orders</th>
                 <th style="text-align:right;">Subtotal</th>
                 <th style="text-align:right;">Tax</th>
@@ -76,7 +89,12 @@ function isoDate(d: Date): string { return d.toISOString(); }
             <tbody>
               @for (d of s.byDay; track d.day) {
                 <tr>
-                  <td>{{ d.day | date:'mediumDate' }}</td>
+                  <td class="nowrap">{{ d.day | date:'EEE, d MMM' }}</td>
+                  <td class="nowrap">
+                    @if (d.firstSaleAt && d.lastSaleAt) {
+                      {{ d.firstSaleAt | date:'h:mm a' }} – {{ d.lastSaleAt | date:'h:mm a' }}
+                    } @else { — }
+                  </td>
                   <td style="text-align:right;">{{ d.orderCount }}</td>
                   <td style="text-align:right;" class="mono">{{ d.subtotal | number:'1.2-2' }}</td>
                   <td style="text-align:right;" class="mono">{{ d.tax | number:'1.2-2' }}</td>
@@ -85,7 +103,7 @@ function isoDate(d: Date): string { return d.toISOString(); }
                 </tr>
               }
               @if (s.byDay.length === 0) {
-                <tr><td colspan="6" class="empty">No sales in this range.</td></tr>
+                <tr><td colspan="7" class="empty">No sales in this range.</td></tr>
               }
             </tbody>
           </table>
@@ -373,8 +391,13 @@ function isoDate(d: Date): string { return d.toISOString(); }
   `,
   styles: [`
     .mono { font-family: ui-monospace, monospace; font-size: 0.85rem; }
-    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-    @media (max-width: 1000px) { .grid-2 { grid-template-columns: 1fr; } }
+    .range-line { margin: 0.75rem 0 0; }
+    .quick { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.75rem; }
+    .quick .btn { width: auto; }
+    .nowrap { white-space: nowrap; }
+    .grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; }
+    .grid-2 > .panel { overflow-x: auto; }
+    @media (max-width: 1000px) { .grid-2 { grid-template-columns: minmax(0, 1fr); } }
     .kv { width: 100%; border-collapse: collapse; }
     .kv td { padding: 0.4rem 0.5rem; }
     .kv td.amt { text-align: right; font-family: ui-monospace, monospace; }
@@ -401,22 +424,45 @@ export class ReportsPageComponent {
   protected readonly vertical = inject(VerticalService);
   protected readonly loading = signal(false);
 
-  protected fromDate: string;
-  protected toDate: string;
+  /** Both are this PC's own clock, to the minute, as "yyyy-MM-ddTHH:mm". */
+  protected fromDate = '';
+  protected toDate = '';
+  /** The period the figures on screen belong to, and when they were fetched. */
+  protected readonly shown = signal<{ from: Date; to: Date; at: Date } | null>(null);
 
   constructor() {
-    const today = startOfDay(new Date());
-    const monthAgo = new Date(today); monthAgo.setDate(today.getDate() - 30);
-    const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
-    this.fromDate = monthAgo.toISOString().substring(0, 10);
-    this.toDate = tomorrow.toISOString().substring(0, 10);
+    this.setRange('month');
     this.loadAll();
+  }
+
+  protected quick(range: 'today' | 'yesterday' | 'week' | 'month'): void {
+    this.setRange(range);
+    this.loadAll();
+  }
+
+  private setRange(range: 'today' | 'yesterday' | 'week' | 'month'): void {
+    const start = startOfDay(new Date());
+    const end = new Date(start); end.setHours(23, 59, 0, 0);
+    if (range === 'yesterday') { start.setDate(start.getDate() - 1); end.setDate(end.getDate() - 1); }
+    if (range === 'week') start.setDate(start.getDate() - 6);
+    if (range === 'month') start.setDate(start.getDate() - 30);
+    this.fromDate = localMinute(start);
+    this.toDate = localMinute(end);
   }
 
   loadAll(): void {
     if (!this.fromDate || !this.toDate) return;
-    const from = isoDate(new Date(this.fromDate));
-    const to = isoDate(new Date(this.toDate));
+    // Times are read on this PC's clock, not UTC's: in Pakistan a UTC day would start
+    // at 5 a.m. and leave out today altogether.
+    const fromAt = new Date(this.fromDate);
+    const toAt = new Date(this.toDate);
+    if (isNaN(fromAt.getTime()) || isNaN(toAt.getTime())) return;
+    if (toAt < fromAt) { this.notify.error('"To" is before "From".'); return; }
+    // "To" names a minute and that whole minute is included.
+    const end = new Date(toAt); end.setSeconds(0, 0); end.setMinutes(end.getMinutes() + 1);
+    const from = fromAt.toISOString();
+    const to = end.toISOString();
+    this.shown.set({ from: fromAt, to: toAt, at: new Date() });
     this.loading.set(true);
     let pending = 7;
     const done = () => { if (--pending === 0) this.loading.set(false); };
@@ -463,4 +509,9 @@ export class ReportsPageComponent {
       error: err => { this.notify.error(userMessage(err)); done(); }
     });
   }
+}
+
+function localMinute(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }

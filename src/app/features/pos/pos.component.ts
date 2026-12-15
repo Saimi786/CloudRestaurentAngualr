@@ -2216,7 +2216,7 @@ export class PosComponent {
     if (!o || o.lines.length === 0) return;
     if (!confirm('Remove every item from this ticket?')) return;
     this.ordersApi.clearLines(o.id).subscribe({
-      next: updated => { this.order.set(updated); this.notify.info('Cart cleared.'); },
+      next: updated => { this.order.set(updated); this.notify.info('Cart cleared.'); this.printKitchenCancel(updated); },
       error: err => this.notify.error(userMessage(err))
     });
   }
@@ -2722,7 +2722,7 @@ export class PosComponent {
     const o = this.order();
     if (!o) return;
     this.ordersApi.removeLine(o.id, lineId).subscribe({
-      next: updated => { this.order.set(updated); this.payAmount = updated.balance; },
+      next: updated => { this.order.set(updated); this.payAmount = updated.balance; this.printKitchenCancel(updated); },
       error: err => this.notify.error(userMessage(err))
     });
   }
@@ -2751,7 +2751,18 @@ export class PosComponent {
 
   /** Lines the kitchen hasn't been told about (new, or changed since the last slip). */
   protected kotPending(o: OrderDto): number {
-    return o.lines.filter(l => l.quantity !== (l.kitchenSentQuantity ?? 0)).length;
+    // Plus one for a slip the kitchen is still owed: an item taken off after it was sent.
+    return o.lines.filter(l => l.quantity !== (l.kitchenSentQuantity ?? 0)).length + (o.kitchenSlipPending ? 1 : 0);
+  }
+
+  /**
+   * Something the kitchen was already making has just come off the order: get the
+   * "stop" slip to it now rather than waiting for someone to press Kitchen. Only with
+   * the print agent — a print window opened without a click would be blocked, so
+   * without it the Kitchen button shows the slip as waiting instead.
+   */
+  private printKitchenCancel(o: OrderDto): void {
+    if (o.kitchenSlipPending && this.vertical.can('kitchen') && this.printAgent.available()) this.sendToKitchen(o, null);
   }
 
   /**
@@ -2795,7 +2806,7 @@ export class PosComponent {
         // Mirror what the server just recorded, without a second round trip.
         const current = this.order();
         if (current?.id === o.id) {
-          this.order.set({ ...current, lines: current.lines.map(l => ({ ...l, kitchenSentQuantity: l.quantity })) });
+          this.order.set({ ...current, kitchenSlipPending: false, lines: current.lines.map(l => ({ ...l, kitchenSentQuantity: l.quantity })) });
         }
       },
       error: err => { slot?.win.close(); this.notify.error(userMessage(err)); }
@@ -2821,7 +2832,7 @@ export class PosComponent {
       localStorage.setItem(KOT_STORAGE_PREFIX + key, JSON.stringify({ ...kot, slips: unrouted }));
       if (!window.open(`/kot/${key}`, '_blank', 'width=420,height=720')) {
         localStorage.removeItem(KOT_STORAGE_PREFIX + key);
-        this.notify.error(`${unrouted.map(s => s.name).join(' and ')} has no printer chosen in Settings → Printers, and the print window was blocked.`);
+        this.notify.error(`${unrouted.map(s => s.name).join(' and ')} has no printer set (Restaurant → Kitchen Stations), and the print window was blocked.`);
       }
     }
   }
@@ -2909,7 +2920,7 @@ export class PosComponent {
     if (!o) return;
     if (!confirm('Void this order? Cannot be undone.')) return;
     this.ordersApi.voidOrder(o.id).subscribe({
-      next: voided => { this.order.set(voided); this.notify.info('Order voided.'); },
+      next: voided => { this.order.set(voided); this.notify.info('Order voided.'); this.printKitchenCancel(voided); },
       error: err => this.notify.error(userMessage(err))
     });
   }

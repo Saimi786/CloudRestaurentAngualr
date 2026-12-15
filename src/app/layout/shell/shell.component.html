@@ -13,90 +13,122 @@
     </nav>
     } @else {
     <nav>
-      <a routerLink="/pos" routerLinkActive="active"><span class="ico">🛒</span>POS</a>
-      @if (vertical.can('kitchen')) {
+      @if (auth.sees('pos')) {
+        <a routerLink="/pos" routerLinkActive="active"><span class="ico">🛒</span>POS</a>
+      }
+      @if (vertical.can('kitchen') && auth.sees('kitchen')) {
         <a routerLink="/kitchen" routerLinkActive="active"><span class="ico">🍳</span>Kitchen Display</a>
       }
 
       <a routerLink="/dashboard" routerLinkActive="active"><span class="ico">📊</span>Dashboard</a>
-      <!-- Tenant / Companies / Branches removed from the sidebar — they're
-           managed exclusively via the SuperAdmin Platform area (top-right
-           ⚡ button → All Businesses → Manage). Tenant admins shouldn't see
-           that structural layer at all; they pick their active location
-           from the location dropdown in the top bar. -->
+      <!-- Tenant / Companies / Branches are managed from the SuperAdmin Platform area
+           (top-right ⚡ button), not from this menu. -->
 
-
-      <div class="nav-section">Catalog</div>
-      <a routerLink="/catalog/products" routerLinkActive="active"><span class="ico">📦</span>Products</a>
-      <a routerLink="/catalog/categories" routerLinkActive="active"><span class="ico">🏷️</span>Categories</a>
-      <a routerLink="/catalog/unit-groups" routerLinkActive="active"><span class="ico">📐</span>Unit Groups</a>
-      <a routerLink="/catalog/units" routerLinkActive="active"><span class="ico">⚖️</span>Units</a>
-      @if (vertical.can('recipes')) {
-        <a routerLink="/catalog/recipes" routerLinkActive="active"><span class="ico">📜</span>Recipes</a>
+      <!-- Each section shows only to the roles whose job uses it (AuthService.sees). -->
+      @if (auth.sees('catalog')) {
+        <div class="nav-section">Catalog</div>
+        <a routerLink="/catalog/products" routerLinkActive="active"><span class="ico">📦</span>Products</a>
+        <a routerLink="/catalog/categories" routerLinkActive="active"><span class="ico">🏷️</span>Categories</a>
+        <a routerLink="/catalog/unit-groups" routerLinkActive="active"><span class="ico">📐</span>Unit Groups</a>
+        <a routerLink="/catalog/units" routerLinkActive="active"><span class="ico">⚖️</span>Units</a>
+        @if (vertical.can('recipes')) {
+          <a routerLink="/catalog/recipes" routerLinkActive="active"><span class="ico">📜</span>Recipes</a>
+        }
+        @if (vertical.can('modifiers')) {
+          <a routerLink="/catalog/modifier-groups" routerLinkActive="active"><span class="ico">✨</span>Modifier Groups</a>
+        }
+        <a routerLink="/catalog/brands" routerLinkActive="active"><span class="ico">⭐</span>Brands</a>
+        <a routerLink="/catalog/price-rules" routerLinkActive="active"><span class="ico">💲</span>Price Rules</a>
+        <a routerLink="/catalog/mix-match" routerLinkActive="active"><span class="ico">🎁</span>Mix &amp; Match</a>
       }
-      @if (vertical.can('modifiers')) {
-        <a routerLink="/catalog/modifier-groups" routerLinkActive="active"><span class="ico">✨</span>Modifier Groups</a>
-      }
-      <a routerLink="/catalog/brands" routerLinkActive="active"><span class="ico">⭐</span>Brands</a>
-      <a routerLink="/catalog/price-rules" routerLinkActive="active"><span class="ico">💲</span>Price Rules</a>
-      <a routerLink="/catalog/mix-match" routerLinkActive="active"><span class="ico">🎁</span>Mix &amp; Match</a>
-      @if (vertical.can('eightySix')) {
+      @if (vertical.can('eightySix') && auth.sees('eightySix')) {
+        @if (!auth.sees('catalog')) { <div class="nav-section">Menu</div> }
         <a routerLink="/catalog/86-list" routerLinkActive="active"><span class="ico">🚫</span>86 List</a>
       }
 
-      <!-- Restaurant-only section. A Tenant has exactly one BusinessType, so this whole
-           block disappears for a retail business rather than sitting there unusable. -->
-      @if (vertical.can('tables')) {
+      <!-- Restaurant-only section: gone for a retail business. -->
+      @if (vertical.can('tables') && (auth.sees('floorSetup') || auth.sees('reservations') || auth.sees('onlineOrders') || auth.sees('deliveries'))) {
         <div class="nav-section">Restaurant</div>
-        <a routerLink="/restaurant/floor-plans" routerLinkActive="active"><span class="ico">🗺️</span>Floor Plans</a>
-        <a routerLink="/restaurant/tables" routerLinkActive="active"><span class="ico">🍽️</span>Tables</a>
-        <a routerLink="/restaurant/reservations" routerLinkActive="active"><span class="ico">📅</span>Reservations</a>
-        <a routerLink="/restaurant/online-orders" routerLinkActive="active"><span class="ico">📱</span>QR Menu &amp; Orders</a>
-        <a routerLink="/deliveries" routerLinkActive="active"><span class="ico">🛵</span>Deliveries</a>
-        <a routerLink="/restaurant/kitchen-stations" routerLinkActive="active"><span class="ico">🔥</span>Kitchen Stations</a>
+        @if (auth.sees('floorSetup')) {
+          <a routerLink="/restaurant/floor-plans" routerLinkActive="active"><span class="ico">🗺️</span>Floor Plans</a>
+          <a routerLink="/restaurant/tables" routerLinkActive="active"><span class="ico">🍽️</span>Tables</a>
+        }
+        @if (auth.sees('reservations')) {
+          <a routerLink="/restaurant/reservations" routerLinkActive="active"><span class="ico">📅</span>Reservations</a>
+        }
+        @if (auth.sees('onlineOrders')) {
+          <a routerLink="/restaurant/online-orders" routerLinkActive="active"><span class="ico">📱</span>QR Menu &amp; Orders</a>
+        }
+        @if (auth.sees('deliveries')) {
+          <a routerLink="/deliveries" routerLinkActive="active"><span class="ico">🛵</span>Deliveries</a>
+        }
+        @if (auth.sees('floorSetup')) {
+          <a routerLink="/restaurant/kitchen-stations" routerLinkActive="active"><span class="ico">🔥</span>Kitchen Stations</a>
+        }
       }
 
-      <div class="nav-section">Sales</div>
-      <a routerLink="/quotations" routerLinkActive="active"><span class="ico">📝</span>Quotations</a>
+      @if (auth.sees('quotations')) {
+        <div class="nav-section">Sales</div>
+        <a routerLink="/quotations" routerLinkActive="active"><span class="ico">📝</span>Quotations</a>
+      }
 
-      <div class="nav-section">CRM</div>
-      <a routerLink="/customers" routerLinkActive="active"><span class="ico">👥</span>Customers</a>
-      <a routerLink="/customer-groups" routerLinkActive="active"><span class="ico">👨‍👩‍👦</span>Customer Groups</a>
-      <a routerLink="/suppliers" routerLinkActive="active"><span class="ico">🚚</span>Suppliers</a>
+      @if (auth.sees('customers') || auth.sees('suppliers')) {
+        <div class="nav-section">CRM</div>
+        @if (auth.sees('customers')) {
+          <a routerLink="/customers" routerLinkActive="active"><span class="ico">👥</span>Customers</a>
+          <a routerLink="/customer-groups" routerLinkActive="active"><span class="ico">👨‍👩‍👦</span>Customer Groups</a>
+        }
+        @if (auth.sees('suppliers')) {
+          <a routerLink="/suppliers" routerLinkActive="active"><span class="ico">🚚</span>Suppliers</a>
+        }
+      }
 
-      <div class="nav-section">Inventory</div>
-      <a routerLink="/inventory/balances" routerLinkActive="active"><span class="ico">📦</span>Stock Balances</a>
-      <a routerLink="/inventory/low-stock" routerLinkActive="active"><span class="ico">⚠️</span>Low Stock</a>
-      <a routerLink="/inventory/movements" routerLinkActive="active"><span class="ico">🔄</span>Movements</a>
-      <a routerLink="/inventory/transfer" routerLinkActive="active"><span class="ico">↔️</span>Transfer Stock</a>
-      <a routerLink="/inventory/waste" routerLinkActive="active"><span class="ico">🗑️</span>Waste Log</a>
+      @if (auth.sees('inventory')) {
+        <div class="nav-section">Inventory</div>
+        <a routerLink="/inventory/balances" routerLinkActive="active"><span class="ico">📦</span>Stock Balances</a>
+        <a routerLink="/inventory/low-stock" routerLinkActive="active"><span class="ico">⚠️</span>Low Stock</a>
+        <a routerLink="/inventory/movements" routerLinkActive="active"><span class="ico">🔄</span>Movements</a>
+        <a routerLink="/inventory/transfer" routerLinkActive="active"><span class="ico">↔️</span>Transfer Stock</a>
+        <a routerLink="/inventory/waste" routerLinkActive="active"><span class="ico">🗑️</span>Waste Log</a>
+      }
 
-      <div class="nav-section">Purchases</div>
-      <a routerLink="/purchase-orders" routerLinkActive="active"><span class="ico">📥</span>Purchase Orders</a>
-      <a routerLink="/purchase-returns" routerLinkActive="active"><span class="ico">📤</span>Purchase Returns</a>
-      <a routerLink="/supplier-bills" routerLinkActive="active"><span class="ico">🧾</span>Supplier Bills</a>
+      @if (auth.sees('purchases')) {
+        <div class="nav-section">Purchases</div>
+        <a routerLink="/purchase-orders" routerLinkActive="active"><span class="ico">📥</span>Purchase Orders</a>
+        <a routerLink="/purchase-returns" routerLinkActive="active"><span class="ico">📤</span>Purchase Returns</a>
+        <a routerLink="/supplier-bills" routerLinkActive="active"><span class="ico">🧾</span>Supplier Bills</a>
+      }
 
-      <div class="nav-section">Payments</div>
-      <a routerLink="/payments/suppliers" routerLinkActive="active"><span class="ico">💸</span>Pay Suppliers</a>
-      <a routerLink="/payments/customers" routerLinkActive="active"><span class="ico">🧾</span>Customer Receipts</a>
+      @if (auth.sees('paySuppliers') || auth.sees('customerReceipts')) {
+        <div class="nav-section">Payments</div>
+        @if (auth.sees('paySuppliers')) {
+          <a routerLink="/payments/suppliers" routerLinkActive="active"><span class="ico">💸</span>Pay Suppliers</a>
+        }
+        @if (auth.sees('customerReceipts')) {
+          <a routerLink="/payments/customers" routerLinkActive="active"><span class="ico">🧾</span>Customer Receipts</a>
+        }
+      }
 
-      <div class="nav-section">Cash</div>
-      <a routerLink="/cash-registers" routerLinkActive="active"><span class="ico">💰</span>Registers</a>
-      <a routerLink="/cash-registers/shifts" routerLinkActive="active"><span class="ico">🕐</span>Shifts</a>
-      <a routerLink="/expenses" routerLinkActive="active"><span class="ico">💸</span>Expenses</a>
+      @if (auth.sees('cash')) {
+        <div class="nav-section">Cash</div>
+        <a routerLink="/cash-registers" routerLinkActive="active"><span class="ico">💰</span>Registers</a>
+        <a routerLink="/cash-registers/shifts" routerLinkActive="active"><span class="ico">🕐</span>Shifts</a>
+        <a routerLink="/expenses" routerLinkActive="active"><span class="ico">💸</span>Expenses</a>
+      }
 
-      <div class="nav-section">Reports</div>
-      <a routerLink="/reports" routerLinkActive="active"><span class="ico">📈</span>Reports</a>
+      @if (auth.sees('reports')) {
+        <div class="nav-section">Reports</div>
+        <a routerLink="/reports" routerLinkActive="active"><span class="ico">📈</span>Reports</a>
+      }
 
-      <div class="nav-section">Admin</div>
-      <a routerLink="/settings" routerLinkActive="active"><span class="ico">⚙️</span>Business Settings</a>
-      <a routerLink="/users" routerLinkActive="active"><span class="ico">👤</span>Users</a>
-      <a routerLink="/roles" routerLinkActive="active"><span class="ico">🔐</span>Roles &amp; Permissions</a>
-      <a routerLink="/tax-rates" routerLinkActive="active"><span class="ico">🧮</span>Tax Rates</a>
-      <a routerLink="/imports" routerLinkActive="active"><span class="ico">📤</span>CSV Import</a>
-
-      <!-- Platform section removed from the sidebar — SuperAdmin reaches
-           the Platform area via the ⚡ button in the top bar. -->
+      @if (auth.sees('admin')) {
+        <div class="nav-section">Admin</div>
+        <a routerLink="/settings" routerLinkActive="active"><span class="ico">⚙️</span>Business Settings</a>
+        <a routerLink="/users" routerLinkActive="active"><span class="ico">👤</span>Users</a>
+        <a routerLink="/roles" routerLinkActive="active"><span class="ico">🔐</span>Roles &amp; Permissions</a>
+        <a routerLink="/tax-rates" routerLinkActive="active"><span class="ico">🧮</span>Tax Rates</a>
+        <a routerLink="/imports" routerLinkActive="active"><span class="ico">📤</span>CSV Import</a>
+      }
     </nav>
     }
   </aside>

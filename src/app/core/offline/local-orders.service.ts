@@ -4,7 +4,7 @@ import { Observable, of, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../auth/auth.service';
 import {
-  AddOrderLineRequest, AddPaymentRequest, BusinessSettingsDto, KotDto, KotLineDto, KotSlipDto, ModifierGroupDto, ModifierGroupSummaryDto, OpenOrderRequest,
+  AddOrderLineRequest, AddPaymentRequest, CategoryDto, KitchenStationDto, KotDto, KotLineDto, KotSlipDto, ModifierGroupDto, ModifierGroupSummaryDto, OpenOrderRequest,
   OrderDto, OrderLineDto, OrderStatus, ProductDto, TaxRateDto
 } from '../models';
 import { uuid } from '../uuid';
@@ -29,8 +29,6 @@ export interface LocalSale {
   message: string | null;
   serverOrderNumber: string | null;
   syncedAt: string | null;
-  /** Which kitchen slips each line belongs on, noted when the line was added. */
-  kotRoute?: Record<string, { k1: boolean; k2: boolean }>;
 }
 
 const TYPE_NAMES = ['DineIn', 'Takeaway', 'Delivery'];
@@ -64,7 +62,8 @@ export class LocalOrdersService {
   private modifiers = new Map<string, { name: string; price: number }>();
   private groups = new Map<string, ModifierGroupDto>();
   private productGroups = new Map<string, string[]>();
-  private kotPrinters: [string | null, string | null] = [null, null];
+  private stations: KitchenStationDto[] = [];
+  private categories = new Map<string, CategoryDto>();
 
   /** Resolves once the sales saved on this device have been read back. */
   readonly ready: Promise<void> = this.load();
@@ -105,9 +104,12 @@ export class LocalOrdersService {
     this.http.get<TaxRateDto[]>(`${api}/tax-rates`, { params: { includeInactive: false } }).subscribe({
       next: r => this.taxRates = r, error: () => {}
     });
-    this.http.get<BusinessSettingsDto>(`${api}/settings/business`).subscribe({
-      next: b => this.kotPrinters = [b.kot1PrinterName?.trim() || null, b.kot2PrinterName?.trim() || null],
-      error: () => {}
+    // Kitchen routing, so a slip printed offline lands at the same station as online.
+    this.http.get<KitchenStationDto[]>(`${api}/kitchen-stations`).subscribe({
+      next: s => this.stations = s.filter(x => x.isActive), error: () => {}
+    });
+    this.http.get<CategoryDto[]>(`${api}/categories`).subscribe({
+      next: c => this.categories = new Map(c.map(x => [x.id, x])), error: () => {}
     });
     this.http.get<{ productId: string; modifierGroupId: string }[]>(`${api}/products/modifier-group-map`).subscribe({
       next: links => {
@@ -178,7 +180,6 @@ export class LocalOrdersService {
       if (mods.some(x => !x.m)) return 'That option is not available offline.';
       const rate = this.taxRateFor(p);
       const lineId = uuid();
-      this.pendingRoute = { lineId, k1: !!p.printOnKot1, k2: !!p.printOnKot2 };
       o.lines.push(this.priced({
         id: lineId, productId: p.id, productSku: p.sku ?? '', productName: p.name,
         quantity: body.quantity, unitPriceAmount: p.effectivePriceAmount ?? p.basePriceAmount,
@@ -242,7 +243,6 @@ export class LocalOrdersService {
     }, 'closed');
   }
 
-  private pendingRoute: { lineId: string; k1: boolean; k2: boolean } | null = null;
 
   /**
    * The kitchen slip for a ticket rung up offline — worked out here, since the server
@@ -252,19 +252,27 @@ export class LocalOrdersService {
   kot(orderId: string, reprint: boolean): Observable<KotDto> {
     const s = this.find(orderId);
     if (!s) return refuse('That sale is not on this device.');
-    const slips: [KotLineDto[], KotLineDto[]] = [[], []];
+    const stations = this.stations.filter(x => x.branchId === s.order.branchId)
+      .sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
+    const byStation = new Map<string, KotLineDto[]>();
     const lines = s.order.lines.map(l => {
       const qty = reprint ? l.quantity : l.quantity - (l.kitchenSentQuantity ?? 0);
       if (qty === 0) return l;
       const dto: KotLineDto = { quantity: qty, productName: l.productName, modifiers: l.modifiers.map(m => m.name), notes: l.notes };
-      const r = s.kotRoute?.[l.id];
-      if (r?.k1 || !r?.k2) slips[0].push(dto);
-      if (r?.k2) slips[1].push(dto);
+      const key = this.stationFor(l.productId, stations) ?? '';
+      byStation.set(key, [...(byStation.get(key) ?? []), dto]);
       return reprint ? l : { ...l, kitchenSentQuantity: l.quantity };
     });
     const out: KotSlipDto[] = [];
-    if (slips[0].length) out.push({ station: 1, name: 'Kitchen', lines: slips[0], printerName: this.kotPrinters[0] });
-    if (slips[1].length) out.push({ station: 2, name: 'KOT 2', lines: slips[1], printerName: this.kotPrinters[1] });
+    if (stations.length === 0) {
+      const all = byStation.get('') ?? [];
+      if (all.length) out.push({ station: 1, name: 'Kitchen', lines: all });
+    } else {
+      stations.forEach((st, i) => {
+        const mine = byStation.get(st.id) ?? [];
+        if (mine.length) out.push({ station: i + 1, name: st.name, lines: mine, printerName: st.printerName, stationId: st.id });
+      });
+    }
     const kot: KotDto = {
       orderId, orderNumber: s.order.orderNumber, typeName: s.order.typeName, tableCode: s.order.tableCode,
       customerName: s.order.customerName, serviceStaffName: s.order.serviceStaffName, orderNotes: s.order.notes,
@@ -275,6 +283,20 @@ export class LocalOrdersService {
     return new Observable<KotDto>(sub => {
       this.save(next).subscribe({ next: () => { sub.next(kot); sub.complete(); }, error: e => sub.error(e) });
     });
+  }
+
+  /**
+   * The same rule the server uses: the item's category decides, then that category's
+   * parents; anything still unrouted goes to the branch's first station.
+   */
+  private stationFor(productId: string, stations: KitchenStationDto[]): string | null {
+    if (stations.length === 0) return null;
+    let at = this.categories.get(this.products.get(productId)?.categoryId ?? '');
+    for (let depth = 0; at && depth < 10; depth++) {
+      if (at.kitchenStationId && stations.some(x => x.id === at!.kitchenStationId)) return at.kitchenStationId;
+      at = at.parentCategoryId ? this.categories.get(at.parentCategoryId) : undefined;
+    }
+    return stations[0].id;
   }
 
   /** A local ticket that is thrown away never existed as far as the server is concerned. */
@@ -337,10 +359,7 @@ export class LocalOrdersService {
     o.grandTotalAmount = round4(o.subtotalAmount + o.taxAmount);
     o.paidTotal = round4(o.payments.reduce((n, p) => n + p.amount, 0));
     o.balance = round4(o.grandTotalAmount - o.paidTotal);
-    const route = this.pendingRoute;
-    this.pendingRoute = null;
-    const kotRoute = route ? { ...(s.kotRoute ?? {}), [route.lineId]: { k1: route.k1, k2: route.k2 } } : s.kotRoute;
-    return this.save({ ...s, state: then, order: o, kotRoute });
+    return this.save({ ...s, state: then, order: o });
   }
 
   /**
