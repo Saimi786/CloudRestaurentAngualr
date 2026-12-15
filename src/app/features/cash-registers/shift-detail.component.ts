@@ -108,6 +108,26 @@ import { NotificationService } from '../../core/notifications/notification.servi
         </div>
       }
 
+      @if (s.salesByOrderType?.length) {
+        <div class="panel">
+          <h3>Cash sales by order type</h3>
+          <table class="data-table">
+            <thead>
+              <tr><th>Order type</th><th style="text-align:right;">Orders</th><th style="text-align:right;">Cash taken</th></tr>
+            </thead>
+            <tbody>
+              @for (r of s.salesByOrderType; track r.type) {
+                <tr>
+                  <td>{{ r.typeName === 'DineIn' ? 'Dine-in' : r.typeName }}</td>
+                  <td style="text-align:right;">{{ r.orderCount }}</td>
+                  <td style="text-align:right;">{{ r.amount | number:'1.2-2' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+
       <div class="panel">
         <h3>Movements</h3>
         <table class="data-table">

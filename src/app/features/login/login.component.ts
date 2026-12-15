@@ -16,8 +16,8 @@ export class LoginComponent {
   private readonly router = inject(Router);
 
   readonly form = this.fb.nonNullable.group({
-    email: ['admin@demo.local', [Validators.required, Validators.email]],
-    password: ['Admin@12345!', [Validators.required, Validators.minLength(6)]]
+    email: ['', [Validators.required, Validators.email]],
+    password: ['', [Validators.required, Validators.minLength(6)]]
   });
 
   readonly loading = signal(false);

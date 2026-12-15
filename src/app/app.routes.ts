@@ -19,6 +19,13 @@ export const routes: Routes = [
     title: 'POS'
   },
   {
+    // The QR menu. Deliberately unguarded: guests are not users.
+    path: 'menu/:branchId',
+    loadComponent: () =>
+      import('./features/public-menu/public-menu.component').then(m => m.PublicMenuComponent),
+    title: 'Menu'
+  },
+  {
     path: 'receipt/:id',
     canActivate: [authGuard],
     loadComponent: () =>
@@ -195,6 +202,11 @@ export const routes: Routes = [
               import('./features/inventory/stock-movements.component').then(m => m.StockMovementsComponent)
           },
           {
+            path: 'low-stock',
+            loadComponent: () =>
+              import('./features/inventory/low-stock.component').then(m => m.LowStockComponent)
+          },
+          {
             path: 'movements/new',
             loadComponent: () =>
               import('./features/inventory/record-movement.component').then(m => m.RecordMovementComponent)
@@ -227,6 +239,16 @@ export const routes: Routes = [
             path: 'tables/:id',
             loadComponent: () =>
               import('./features/restaurants/tables/table-edit.component').then(m => m.TableEditComponent)
+          },
+          {
+            path: 'reservations',
+            loadComponent: () =>
+              import('./features/restaurants/reservations/reservations.component').then(m => m.ReservationsComponent)
+          },
+          {
+            path: 'online-orders',
+            loadComponent: () =>
+              import('./features/online-orders/online-orders.component').then(m => m.OnlineOrdersComponent)
           },
           {
             path: 'kitchen-stations',
@@ -311,6 +333,18 @@ export const routes: Routes = [
         path: 'expenses',
         loadComponent: () =>
           import('./features/expenses/expenses-list.component').then(m => m.ExpensesListComponent)
+      },
+      {
+        // Priced offers that aren't sales yet; converting one opens it on the till.
+        path: 'quotations',
+        loadComponent: () =>
+          import('./features/quotations/quotations.component').then(m => m.QuotationsComponent)
+      },
+      {
+        // Dispatch board for staff; a rider sees only their own run here.
+        path: 'deliveries',
+        loadComponent: () =>
+          import('./features/deliveries/deliveries.component').then(m => m.DeliveriesComponent)
       },
       {
         path: 'reports',

@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
+  LowStockRowDto,
   ProductStockHistoryDto,
   RecordStockMovementRequest,
   StockBalanceDto,
@@ -30,6 +31,13 @@ export class StockApi {
     if (opts.productId) params = params.set('productId', opts.productId);
     if (opts.search) params = params.set('search', opts.search);
     return this.http.get<StockBalanceDto[]>(`${this.base}/balances`, { params });
+  }
+
+  /** Stock-tracked products at or below their reorder point. */
+  lowStock(branchId?: string): Observable<LowStockRowDto[]> {
+    let params = new HttpParams();
+    if (branchId) params = params.set('branchId', branchId);
+    return this.http.get<LowStockRowDto[]>(`${this.base}/low-stock`, { params });
   }
 
   movements(opts: {

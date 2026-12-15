@@ -613,6 +613,8 @@ export interface PriceRuleDto {
   overridePriceCurrency: string;
   priority: number;
   isActive: boolean;
+  /** Dine-in 0, takeaway 1, delivery 2; null = every order type. */
+  orderType: number | null;
 }
 
 export interface CreatePriceRuleRequest {
@@ -625,6 +627,7 @@ export interface CreatePriceRuleRequest {
   overridePriceAmount: number;
   overridePriceCurrency: string;
   priority: number;
+  orderType: number | null;
 }
 
 export interface UpdatePriceRuleRequest extends Omit<CreatePriceRuleRequest, 'productId'> {
@@ -841,6 +844,32 @@ export interface OrderDto {
   lines: OrderLineDto[];
   payments: PaymentDto[];
   promotions: OrderPromotionDto[];
+  /** Set while the ticket is deliberately held at the till; null on one that's merely open. */
+  heldAt: string | null;
+  holdNote: string | null;
+  /** Who served the order — not necessarily who rang it up. */
+  serviceStaffId: string | null;
+  serviceStaffName: string | null;
+  /** Where a delivery order is going; null until an address is recorded. */
+  delivery: OrderDeliveryDto | null;
+}
+
+export interface OrderDeliveryDto {
+  id: string;
+  address: string;
+  contactName: string | null;
+  contactPhone: string | null;
+  notes: string | null;
+  status: DeliveryStatus;
+  statusName: string;
+  riderName: string | null;
+}
+
+/** Someone who can be put down as having served an order. */
+export interface ServiceStaffDto {
+  id: string;
+  fullName: string;
+  roles: string[];
 }
 
 export interface OrderPromotionDto {
@@ -871,6 +900,9 @@ export interface OrderSummaryDto {
   balance: number;
   openedAt: string;
   closedAt: string | null;
+  heldAt: string | null;
+  holdNote: string | null;
+  serviceStaffName: string | null;
 }
 
 export interface OpenOrderRequest {
@@ -999,6 +1031,15 @@ export interface CashRegisterShiftDto {
   cashInTotal: number;
   cashOutTotal: number;
   movements: CashRegisterShiftMovementDto[];
+  /** The shift's cash sales split by dine-in / takeaway / delivery. */
+  salesByOrderType: ShiftOrderTypeRow[] | null;
+}
+
+export interface ShiftOrderTypeRow {
+  type: number;
+  typeName: string;
+  orderCount: number;
+  amount: number;
 }
 
 export interface CashRegisterShiftSummaryDto {
@@ -1813,4 +1854,288 @@ export interface RecordPurchaseReturnRequest {
   reference: string | null;
   reason: string | null;
   lines: PurchaseReturnLineInput[];
+}
+
+// ---- Low stock ----
+
+export interface LowStockRowDto {
+  branchId: string;
+  branchName: string;
+  productId: string;
+  productSku: string;
+  productName: string;
+  productUnitCode: string;
+  quantity: number;
+  reorderPoint: number;
+  /** How far below the reorder point — the least to buy to get back to it. */
+  shortfall: number;
+  /** Nothing left to sell, as opposed to merely running low. */
+  isOutOfStock: boolean;
+}
+
+// ---- Service staff report ----
+
+export interface ServiceStaffRow {
+  staffId: string | null;
+  staffName: string;
+  orderCount: number;
+  subtotal: number;
+  grand: number;
+  averageOrder: number;
+}
+
+// ---- Quotations ----
+
+export enum QuotationStatus { Open = 0, Converted = 1, Cancelled = 2 }
+
+export interface QuotationLineDto {
+  id: string;
+  productId: string;
+  productSku: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  taxRatePercentage: number;
+  lineSubtotal: number;
+  taxAmount: number;
+  lineGrandTotal: number;
+  notes: string | null;
+}
+
+export interface QuotationDto {
+  id: string;
+  number: string;
+  branchId: string;
+  branchName: string;
+  customerId: string | null;
+  customerName: string | null;
+  status: QuotationStatus;
+  statusName: string;
+  /** Open but past its validity date; must be re-dated before it can convert. */
+  isExpired: boolean;
+  currency: string;
+  /** yyyy-MM-dd */
+  validUntil: string | null;
+  notes: string | null;
+  subtotalAmount: number;
+  taxAmount: number;
+  discountAmount: number;
+  grandTotalAmount: number;
+  convertedOrderId: string | null;
+  convertedOrderNumber: string | null;
+  createdAt: string;
+  lines: QuotationLineDto[];
+}
+
+export interface QuotationSummaryDto {
+  id: string;
+  number: string;
+  branchId: string;
+  branchName: string;
+  customerName: string | null;
+  status: QuotationStatus;
+  statusName: string;
+  isExpired: boolean;
+  currency: string;
+  validUntil: string | null;
+  lineCount: number;
+  grandTotalAmount: number;
+  convertedOrderId: string | null;
+  createdAt: string;
+}
+
+export interface QuotationLineInput {
+  productId: string;
+  quantity: number;
+  /** The price offered. Null quotes the product's current price at the branch. */
+  unitPrice: number | null;
+  notes: string | null;
+}
+
+export interface SaveQuotationRequest {
+  customerId: string | null;
+  validUntil: string | null;
+  notes: string | null;
+  discountAmount: number;
+  lines: QuotationLineInput[];
+}
+
+export interface QuotationConversionDto {
+  quotationId: string;
+  orderId: string;
+  orderNumber: string | null;
+}
+
+// ---- Reservations ----
+
+export enum ReservationStatus { Booked = 0, Seated = 1, Completed = 2, Cancelled = 3, NoShow = 4 }
+
+export interface ReservationDto {
+  id: string;
+  branchId: string;
+  /** Null while the booking is taken but no table has been chosen. */
+  tableId: string | null;
+  tableCode: string | null;
+  customerId: string | null;
+  guestName: string;
+  phone: string | null;
+  partySize: number;
+  reservedFor: string;
+  durationMinutes: number;
+  endsAt: string;
+  status: ReservationStatus;
+  statusName: string;
+  notes: string | null;
+  seatedAt: string | null;
+}
+
+export interface SaveReservationRequest {
+  tableId: string | null;
+  customerId: string | null;
+  guestName: string;
+  phone: string | null;
+  partySize: number;
+  /** ISO instant. */
+  reservedFor: string;
+  durationMinutes: number | null;
+  notes: string | null;
+}
+
+export interface SalesByTableRow {
+  tableId: string;
+  tableCode: string;
+  capacity: number;
+  orderCount: number;
+  grand: number;
+  averageOrder: number;
+}
+
+export interface MenuEngineeringRow {
+  productId: string;
+  sku: string;
+  name: string;
+  quantitySold: number;
+  revenue: number;
+  mixPercent: number;
+  unitCost: number | null;
+  unitMargin: number | null;
+  totalMargin: number | null;
+  /** Star, Plowhorse, Puzzle, Dog or "No cost". */
+  class: string;
+}
+
+export interface MenuEngineeringDto {
+  from: string;
+  to: string;
+  popularityThresholdPercent: number;
+  averageUnitMargin: number;
+  rows: MenuEngineeringRow[];
+}
+
+export enum DeliveryStatus { Pending = 0, Assigned = 1, OutForDelivery = 2, Delivered = 3, Failed = 4 }
+
+export interface DeliveryDto {
+  id: string;
+  orderId: string;
+  orderNumber: string | null;
+  orderStatus: number;
+  orderStatusName: string;
+  branchId: string;
+  customerName: string | null;
+  address: string;
+  contactName: string | null;
+  contactPhone: string | null;
+  notes: string | null;
+  status: DeliveryStatus;
+  statusName: string;
+  riderId: string | null;
+  riderName: string | null;
+  currency: string;
+  orderTotal: number;
+  /** What the rider must collect at the door. */
+  amountToCollect: number;
+  orderedAt: string;
+  assignedAt: string | null;
+  pickedUpAt: string | null;
+  deliveredAt: string | null;
+  failureReason: string | null;
+}
+
+export interface SetDeliveryRequest {
+  address: string;
+  contactName: string | null;
+  contactPhone: string | null;
+  notes: string | null;
+}
+
+// ---- Public menu / guest ordering ----
+
+export interface PublicMenuItemDto {
+  id: string;
+  name: string;
+  description: string | null;
+  imageUrl: string | null;
+  price: number;
+}
+
+export interface PublicMenuCategoryDto {
+  id: string | null;
+  name: string;
+  items: PublicMenuItemDto[];
+}
+
+export interface PublicMenuDto {
+  branchId: string;
+  businessName: string;
+  branchName: string;
+  phone: string | null;
+  currency: string;
+  tableCode: string | null;
+  acceptsOrders: boolean;
+  categories: PublicMenuCategoryDto[];
+}
+
+export interface GuestOrderRequest {
+  tableCode: string | null;
+  /** Takeaway 1 or delivery 2 when there is no table. */
+  type: number;
+  guestName: string;
+  phone: string | null;
+  address: string | null;
+  notes: string | null;
+  lines: { productId: string; quantity: number; notes: string | null }[];
+}
+
+export enum OnlineOrderRequestStatus { Pending = 0, Accepted = 1, Rejected = 2 }
+
+export interface OnlineOrderReceiptDto {
+  id: string;
+  status: OnlineOrderRequestStatus;
+  statusName: string;
+  orderNumber: string | null;
+  rejectionReason: string | null;
+  estimatedTotal: number;
+  currency: string;
+}
+
+export interface OnlineOrderRequestDto {
+  id: string;
+  branchId: string;
+  tableCode: string | null;
+  type: number;
+  typeName: string;
+  guestName: string;
+  phone: string | null;
+  address: string | null;
+  notes: string | null;
+  currency: string;
+  estimatedTotal: number;
+  status: OnlineOrderRequestStatus;
+  statusName: string;
+  orderId: string | null;
+  orderNumber: string | null;
+  rejectionReason: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+  lines: { productId: string; productName: string; quantity: number; unitPrice: number; notes: string | null }[];
 }

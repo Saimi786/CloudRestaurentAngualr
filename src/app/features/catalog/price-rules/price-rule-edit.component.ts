@@ -63,6 +63,15 @@ const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
           <label>Priority</label>
           <input type="number" min="0" formControlName="priority" />
         </div>
+        <div class="field">
+          <label>Order type</label>
+          <select formControlName="orderType">
+            <option value="">Every order type</option>
+            <option value="0">Dine-in only</option>
+            <option value="1">Takeaway only</option>
+            <option value="2">Delivery only</option>
+          </select>
+        </div>
       </div>
 
       <div class="fieldset-title">Time window (optional)</div>
@@ -137,7 +146,8 @@ export class PriceRuleEditComponent {
     endTime: [''],
     overridePriceAmount: [0, [Validators.required, Validators.min(0)]],
     overridePriceCurrency: ['PKR', [Validators.required, Validators.pattern(/^[A-Z]{3}$/)]],
-    priority: [0, [Validators.required, Validators.min(0)]]
+    priority: [0, [Validators.required, Validators.min(0)]],
+    orderType: ['']
   });
 
   constructor() {
@@ -157,7 +167,8 @@ export class PriceRuleEditComponent {
           endTime: r.endTime?.substring(0, 5) ?? '',
           overridePriceAmount: r.overridePriceAmount,
           overridePriceCurrency: r.overridePriceCurrency,
-          priority: r.priority
+          priority: r.priority,
+          orderType: r.orderType === null || r.orderType === undefined ? '' : String(r.orderType)
         });
         this.daysOfWeek.set(r.daysOfWeek);
       });
@@ -199,7 +210,8 @@ export class PriceRuleEditComponent {
       daysOfWeek: this.daysOfWeek(),
       overridePriceAmount: Number(raw.overridePriceAmount),
       overridePriceCurrency: raw.overridePriceCurrency.toUpperCase(),
-      priority: Number(raw.priority)
+      priority: Number(raw.priority),
+      orderType: raw.orderType === '' ? null : Number(raw.orderType)
     };
 
     const obs = this.isEdit()

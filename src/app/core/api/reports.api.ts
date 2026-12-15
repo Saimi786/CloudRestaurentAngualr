@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { SalesSummaryDto, StockValuationDto, TopProductRow } from '../models';
+import { MenuEngineeringDto, SalesByTableRow, SalesSummaryDto, ServiceStaffRow, StockValuationDto, TopProductRow } from '../models';
 
 export interface PnlAccountRow { code: string; name: string; amount: number; }
 export interface ProfitAndLossDto {
@@ -48,6 +48,27 @@ export class ReportsApi {
     const params: Record<string, string | number> = { from, to, take };
     if (branchId) params['branchId'] = branchId;
     return this.http.get<TopProductRow[]>(`${this.base}/top-products`, { params });
+  }
+
+  /** Closed sales grouped by who served them. */
+  serviceStaff(from: string, to: string, branchId?: string): Observable<ServiceStaffRow[]> {
+    const params: Record<string, string> = { from, to };
+    if (branchId) params['branchId'] = branchId;
+    return this.http.get<ServiceStaffRow[]>(`${this.base}/service-staff`, { params });
+  }
+
+  /** Closed dine-in sales grouped by table. Restaurant tenants only. */
+  salesByTable(from: string, to: string, branchId?: string): Observable<SalesByTableRow[]> {
+    const params: Record<string, string> = { from, to };
+    if (branchId) params['branchId'] = branchId;
+    return this.http.get<SalesByTableRow[]>(`${this.base}/sales-by-table`, { params });
+  }
+
+  /** Every item sold, placed by popularity and margin. */
+  menuEngineering(from: string, to: string, branchId?: string): Observable<MenuEngineeringDto> {
+    const params: Record<string, string> = { from, to };
+    if (branchId) params['branchId'] = branchId;
+    return this.http.get<MenuEngineeringDto>(`${this.base}/menu-engineering`, { params });
   }
 
   stockValuation(branchId?: string): Observable<StockValuationDto> {

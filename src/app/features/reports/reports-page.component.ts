@@ -8,7 +8,8 @@ import {
   TaxSummaryDto
 } from '../../core/api/reports.api';
 import { userMessage } from '../../core/errors/problem-details.helper';
-import { SalesSummaryDto, StockValuationDto, TopProductRow } from '../../core/models';
+import { MenuEngineeringDto, SalesByTableRow, SalesSummaryDto, ServiceStaffRow, StockValuationDto, TopProductRow } from '../../core/models';
+import { VerticalService } from '../../core/vertical/vertical.service';
 import { NotificationService } from '../../core/notifications/notification.service';
 
 function startOfDay(d: Date): Date { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
@@ -189,6 +190,113 @@ function isoDate(d: Date): string { return d.toISOString(); }
     </div>
 
     <div class="panel">
+      <h2>Sales by service staff</h2>
+      @if (staff(); as list) {
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Staff</th>
+              <th style="text-align:right;">Orders</th>
+              <th style="text-align:right;">Subtotal</th>
+              <th style="text-align:right;">Grand</th>
+              <th style="text-align:right;">Average order</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (r of list; track r.staffId ?? 'none') {
+              <tr>
+                <td [class.muted]="!r.staffId">{{ r.staffName }}</td>
+                <td style="text-align:right;">{{ r.orderCount }}</td>
+                <td style="text-align:right;" class="mono">{{ r.subtotal | number:'1.2-2' }}</td>
+                <td style="text-align:right;" class="mono">{{ r.grand | number:'1.2-2' }}</td>
+                <td style="text-align:right;" class="mono">{{ r.averageOrder | number:'1.2-2' }}</td>
+              </tr>
+            }
+            @if (list.length === 0) {
+              <tr><td colspan="5" class="empty">No sales in this range.</td></tr>
+            }
+          </tbody>
+        </table>
+      }
+    </div>
+
+    @if (vertical.can('tables')) {
+      <div class="panel">
+        <h2>Menu engineering</h2>
+        @if (menuEng(); as me) {
+          @if (me.rows.length) {
+          <p class="muted" style="margin-top:0;">
+            Popular = at least {{ me.popularityThresholdPercent | number:'1.0-2' }}% of items sold.
+            Profitable = at least {{ me.averageUnitMargin | number:'1.2-2' }} margin per item.
+            Stars: keep and feature. Plowhorses: sell well, earn little — reprice or trim cost.
+            Puzzles: earn well, sell little — promote. Dogs: consider dropping.
+          </p>
+          }
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Class</th>
+                <th style="text-align:right;">Sold</th>
+                <th style="text-align:right;">Mix %</th>
+                <th style="text-align:right;">Revenue</th>
+                <th style="text-align:right;">Margin / item</th>
+                <th style="text-align:right;">Total margin</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (r of me.rows; track r.productId) {
+                <tr>
+                  <td>{{ r.name }}</td>
+                  <td><strong>{{ r.class }}</strong></td>
+                  <td style="text-align:right;">{{ r.quantitySold | number:'1.0-2' }}</td>
+                  <td style="text-align:right;">{{ r.mixPercent | number:'1.1-1' }}</td>
+                  <td style="text-align:right;" class="mono">{{ r.revenue | number:'1.2-2' }}</td>
+                  <td style="text-align:right;" class="mono">{{ r.unitMargin === null ? '—' : (r.unitMargin | number:'1.2-2') }}</td>
+                  <td style="text-align:right;" class="mono">{{ r.totalMargin === null ? '—' : (r.totalMargin | number:'1.2-2') }}</td>
+                </tr>
+              } @empty {
+                <tr><td colspan="7" class="empty">Nothing sold in this period.</td></tr>
+              }
+            </tbody>
+          </table>
+          <p class="muted" style="margin-bottom:0;">"No cost" items have no cost price on the product, so their margin can't be worked out.</p>
+        }
+      </div>
+
+      <div class="panel">
+        <h2>Sales by table</h2>
+        @if (tables(); as list) {
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Table</th>
+                <th style="text-align:right;">Seats</th>
+                <th style="text-align:right;">Orders</th>
+                <th style="text-align:right;">Grand</th>
+                <th style="text-align:right;">Average order</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (r of list; track r.tableId) {
+                <tr>
+                  <td class="mono">{{ r.tableCode }}</td>
+                  <td style="text-align:right;">{{ r.capacity }}</td>
+                  <td style="text-align:right;">{{ r.orderCount }}</td>
+                  <td style="text-align:right;" class="mono">{{ r.grand | number:'1.2-2' }}</td>
+                  <td style="text-align:right;" class="mono">{{ r.averageOrder | number:'1.2-2' }}</td>
+                </tr>
+              }
+              @if (list.length === 0) {
+                <tr><td colspan="5" class="empty">No dine-in sales at a table in this range.</td></tr>
+              }
+            </tbody>
+          </table>
+        }
+      </div>
+    }
+
+    <div class="panel">
       <h2>Expense by Category</h2>
       @if (expenses(); as e) {
         <p>
@@ -287,6 +395,10 @@ export class ReportsPageComponent {
   protected readonly pnl = signal<ProfitAndLossDto | null>(null);
   protected readonly tax = signal<TaxSummaryDto | null>(null);
   protected readonly expenses = signal<ExpenseByCategoryDto | null>(null);
+  protected readonly staff = signal<ServiceStaffRow[] | null>(null);
+  protected readonly tables = signal<SalesByTableRow[] | null>(null);
+  protected readonly menuEng = signal<MenuEngineeringDto | null>(null);
+  protected readonly vertical = inject(VerticalService);
   protected readonly loading = signal(false);
 
   protected fromDate: string;
@@ -306,7 +418,7 @@ export class ReportsPageComponent {
     const from = isoDate(new Date(this.fromDate));
     const to = isoDate(new Date(this.toDate));
     this.loading.set(true);
-    let pending = 6;
+    let pending = 7;
     const done = () => { if (--pending === 0) this.loading.set(false); };
 
     this.api.salesSummary(from, to).subscribe({
@@ -328,6 +440,23 @@ export class ReportsPageComponent {
     this.api.taxSummary(from, to).subscribe({
       next: r => { this.tax.set(r); done(); },
       error: err => { this.notify.error(userMessage(err)); done(); }
+    });
+    this.api.serviceStaff(from, to).subscribe({
+      next: r => { this.staff.set(r); done(); },
+      error: err => { this.notify.error(userMessage(err)); done(); }
+    });
+    // Tables are a restaurant concept; the endpoint refuses anyone else, so don't ask.
+    // Wait for the vertical first: on a hard refresh this page can load before it does.
+    this.vertical.ensureLoaded().subscribe(() => {
+      if (!this.vertical.can('tables')) return;
+      this.api.salesByTable(from, to).subscribe({
+        next: r => this.tables.set(r),
+        error: err => this.notify.error(userMessage(err))
+      });
+      this.api.menuEngineering(from, to).subscribe({
+        next: r => this.menuEng.set(r),
+        error: err => this.notify.error(userMessage(err))
+      });
     });
     this.api.expenseByCategory(from, to).subscribe({
       next: r => { this.expenses.set(r); done(); },

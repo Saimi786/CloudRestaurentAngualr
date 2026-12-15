@@ -21,11 +21,14 @@ export class ProductsApi {
     includeInactive?: boolean;
     /** Ask for prices resolved at this branch — price rules are branch-scoped. */
     branchId?: string;
+    /** ...and this order type (dine-in 0, takeaway 1, delivery 2): a rule can price them apart. */
+    orderType?: number;
   } = {}): Observable<ProductDto[]> {
     let params = new HttpParams().set('includeInactive', opts.includeInactive ?? false);
     if (opts.categoryId) params = params.set('categoryId', opts.categoryId);
     if (opts.search) params = params.set('search', opts.search);
     if (opts.branchId) params = params.set('branchId', opts.branchId);
+    if (opts.orderType !== undefined) params = params.set('orderType', opts.orderType);
     return this.http.get<ProductDto[]>(this.base, { params });
   }
 

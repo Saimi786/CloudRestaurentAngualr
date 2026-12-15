@@ -13,6 +13,8 @@ export function userMessage(err: unknown): string {
   const pd = asProblemDetails(err);
   if (pd?.detail) return pd.detail;
   if (pd?.title) return pd.title;
+  if (err instanceof HttpErrorResponse && [0, 502, 503, 504].includes(err.status))
+    return 'No connection to the server. This needs the connection; new sales can still be rung up offline.';
   if (err instanceof HttpErrorResponse) return `Request failed (${err.status}).`;
   return 'Something went wrong. Please try again.';
 }

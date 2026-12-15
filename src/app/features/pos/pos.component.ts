@@ -1,7 +1,7 @@
-import { DecimalPipe } from '@angular/common';
-import { Component, HostListener, computed, inject, signal } from '@angular/core';
+import { DatePipe, DecimalPipe } from '@angular/common';
+import { Component, HostListener, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { BranchesApi } from '../../core/api/branches.api';
 import { CategoriesApi } from '../../core/api/categories.api';
 import { CustomersApi } from '../../core/api/customers.api';
@@ -14,8 +14,11 @@ import { AuthService } from '../../core/auth/auth.service';
 import { userMessage } from '../../core/errors/problem-details.helper';
 import {
   BranchDto, CategoryDto, ContactType, CustomerDto, ModifierGroupDto, OrderDto,
-  OrderStatus, OrderSummaryDto, OrderType, PaymentMethod, ProductDto, TableDto
+  OrderStatus, OrderSummaryDto, OrderType, PaymentMethod, ProductDto, ServiceStaffDto, TableDto
 } from '../../core/models';
+import { ConnectivityService, isUnreachable } from '../../core/offline/connectivity.service';
+import { LocalOrdersService, LocalSaleState } from '../../core/offline/local-orders.service';
+import { OfflineSyncService } from '../../core/offline/offline-sync.service';
 import { NotificationService } from '../../core/notifications/notification.service';
 import { NotificationHostComponent } from '../../shared/notification-host/notification-host.component';
 import { VerticalService } from '../../core/vertical/vertical.service';
@@ -23,7 +26,7 @@ import { VerticalService } from '../../core/vertical/vertical.service';
 @Component({
   selector: 'app-pos',
   standalone: true,
-  imports: [FormsModule, DecimalPipe, RouterLink, NotificationHostComponent],
+  imports: [FormsModule, DatePipe, DecimalPipe, RouterLink, NotificationHostComponent],
   template: `
     <div class="till">
 
@@ -55,13 +58,23 @@ import { VerticalService } from '../../core/vertical/vertical.service';
           </div>
         }
 
-        <div class="top-stat">
+        <button type="button" class="top-stat" [class.off]="!connectivity.online()"
+                [class.warn]="connectivity.online() && (local.waiting() > 0 || local.needAttention() > 0)"
+                (click)="offlinePanelOpen.set(true)" title="Offline sales on this till">
           <span class="dot ok"></span>
           <span class="ts-text">
-            <strong>Online</strong>
-            <small>{{ openOrders().length }} open ticket{{ openOrders().length === 1 ? '' : 's' }}</small>
+            <strong>{{ connectivity.online() ? 'Online' : 'Offline' }}</strong>
+            @if (local.needAttention() > 0) {
+              <small>{{ local.needAttention() }} need{{ local.needAttention() === 1 ? 's' : '' }} attention</small>
+            } @else if (local.waiting() > 0) {
+              <small>{{ local.waiting() }} sale{{ local.waiting() === 1 ? '' : 's' }} to send</small>
+            } @else if (!connectivity.online()) {
+              <small>Sales are saved here</small>
+            } @else {
+              <small>{{ openOrders().length }} open ticket{{ openOrders().length === 1 ? '' : 's' }}</small>
+            }
           </span>
-        </div>
+        </button>
 
         <div class="top-clock">
           <strong>{{ clockTime() }}</strong>
@@ -313,6 +326,28 @@ import { VerticalService } from '../../core/vertical/vertical.service';
               @if (o.tableCode) { <span class="tkm-chip">Table {{ o.tableCode }}</span> }
               @if (o.isCreditSale) { <span class="tkm-chip credit">On account</span> }
               @if (o.orderNumber) { <span class="tkm-chip mono">{{ o.orderNumber }}</span> }
+              @if (local.owns(o.id)) { <span class="tkm-chip credit">Offline sale</span> }
+              <!-- A delivery needs somewhere to go; dispatch only sees it once it has an address. -->
+              @if (o.type === 2 && o.status !== 2) {
+                <button type="button" class="tkm-chip tkm-addr" [class.missing]="!o.delivery"
+                        [disabled]="o.delivery?.status === 3" (click)="setDeliveryAddress()"
+                        [title]="o.delivery?.address ?? 'Add the delivery address'">
+                  📍 {{ o.delivery ? o.delivery.address : 'Add address' }}
+                </button>
+              }
+              <!-- Who served it. A picker while the ticket is open, a plain chip after. -->
+              @if (o.status === 0 && staff().length > 0) {
+                <select #staffSel class="tkm-staff" [ngModel]="o.serviceStaffId ?? ''"
+                        (ngModelChange)="setServiceStaff($event, staffSel)"
+                        [attr.aria-label]="staffLabel()">
+                  <option value="">{{ staffLabel() }}: none</option>
+                  @for (s of staff(); track s.id) {
+                    <option [value]="s.id">{{ s.fullName }}</option>
+                  }
+                </select>
+              } @else if (o.serviceStaffName) {
+                <span class="tkm-chip">{{ staffLabel() }}: {{ o.serviceStaffName }}</span>
+              }
               <span class="tkm-spacer"></span>
               <span class="muted small">{{ itemCount(o) | number:'1.0-2' }} item{{ itemCount(o) === 1 ? '' : 's' }}</span>
             } @else {
@@ -711,6 +746,65 @@ import { VerticalService } from '../../core/vertical/vertical.service';
     <!-- ============================================================
          OPEN + RECENT ORDERS
          ============================================================ -->
+    @if (offlinePanelOpen()) {
+      <div class="modal-backdrop" (click)="offlinePanelOpen.set(false)">
+        <div class="modal orders-modal" (click)="$event.stopPropagation()">
+          <div class="orders-head">
+            <h2>Offline sales on this till</h2>
+            <button class="ps-x" type="button" (click)="offlinePanelOpen.set(false)" aria-label="Close">×</button>
+          </div>
+          <p class="off-lead">
+            @if (connectivity.online()) {
+              Connected. Finished sales are sent to the server automatically.
+            } @else {
+              No connection to the server. New sales are saved on this device and sent when it is back.
+              Don't clear this browser's data until they are.
+            }
+          </p>
+          @if (local.sales().length === 0) {
+            <p class="off-empty">Nothing waiting on this device.</p>
+          } @else {
+            <table class="off-table">
+              <tbody>
+                @for (s of local.sales(); track s.id) {
+                  <tr>
+                    <td>
+                      <div class="mono">{{ s.serverOrderNumber ?? s.order.orderNumber }}</div>
+                      <div class="muted small">{{ s.order.openedAt | date:'short' }} · {{ s.userEmail }}</div>
+                      @if (s.message) { <div class="off-msg">{{ s.message }}</div> }
+                    </td>
+                    <td class="mono" style="text-align:right;">{{ s.order.grandTotalAmount | number:'1.2-2' }}</td>
+                    <td><span class="off-state" [class]="'off-state ' + s.state">{{ offlineStateLabel(s.state) }}</span></td>
+                    <td class="off-actions">
+                      @if (s.state === 'open') {
+                        <button type="button" class="btn" (click)="resumeLocal(s.order)">Resume</button>
+                      }
+                      @if (s.state !== 'open') {
+                        <button type="button" class="btn" (click)="printReceipt(s.order.id)">Receipt</button>
+                      }
+                      @if (s.state === 'rejected') {
+                        <button type="button" class="btn" (click)="sync.retry(s.id)">Try again</button>
+                      }
+                      @if (s.state === 'synced' || s.state === 'review') {
+                        <button type="button" class="btn" (click)="local.dismiss(s.id)">Clear</button>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+          @if (connectivity.online() && local.waiting() > 0) {
+            <div class="off-foot">
+              <button type="button" class="btn primary" [disabled]="sync.syncing()" (click)="sync.syncAll()">
+                {{ sync.syncing() ? 'Sending…' : 'Send now' }}
+              </button>
+            </div>
+          }
+        </div>
+      </div>
+    }
+
     @if (ordersPanelOpen()) {
       <div class="modal-backdrop" (click)="ordersPanelOpen.set(false)">
         <div class="modal orders-modal" (click)="$event.stopPropagation()">
@@ -740,14 +834,21 @@ import { VerticalService } from '../../core/vertical/vertical.service';
               @for (r of ordersInTab(); track r.id) {
                 <button type="button" class="order-card" (click)="resumeOrder(r)">
                   <div class="oc-main">
-                    <strong>{{ r.orderNumber || 'Draft ticket' }}</strong>
+                    <strong>
+                      {{ r.orderNumber || 'Draft ticket' }}
+                      @if (r.heldAt && r.status === 0) { <span class="oc-held">Held</span> }
+                    </strong>
+                    @if (r.holdNote) { <span class="oc-note">“{{ r.holdNote }}”</span> }
                     <span class="oc-meta">
                       {{ r.typeName }}
                       @if (r.tableCode) { · Table {{ r.tableCode }} }
                       @if (r.customerName) { · {{ r.customerName }} }
+                      @if (r.serviceStaffName) { · {{ r.serviceStaffName }} }
                       · {{ r.lineCount }} line{{ r.lineCount === 1 ? '' : 's' }}
                     </span>
-                    <span class="oc-time muted small">{{ timeAgo(r.openedAt) }}</span>
+                    <span class="oc-time muted small">
+                      {{ r.heldAt && r.status === 0 ? 'held ' + timeAgo(r.heldAt) : timeAgo(r.openedAt) }}
+                    </span>
                   </div>
                   <div class="oc-money">
                     <span class="mono">{{ r.grandTotalAmount | number:'1.2-2' }}</span>
@@ -868,7 +969,21 @@ import { VerticalService } from '../../core/vertical/vertical.service';
       .tp-ico { font-size: 0.85rem; }
     }
 
+    .top-stat.off { background: #fee2e2; .dot { background: #dc2626; } strong, small { color: #991b1b; } }
+    .top-stat.warn { background: var(--c-warning-soft); .dot { background: var(--c-warning); } strong, small { color: var(--c-warning-fg); } }
+    .off-lead { margin: 0 0 0.75rem; font-size: 0.85rem; color: var(--c-text-muted); }
+    .off-empty { text-align: center; color: var(--c-text-muted); padding: 1.25rem 0; margin: 0; }
+    .off-table { width: 100%; border-collapse: collapse; font-size: 0.85rem;
+      td { padding: 0.5rem 0.4rem; border-top: 1px solid var(--c-border); vertical-align: top; } }
+    .off-msg { color: var(--c-warning-fg); font-size: 0.78rem; margin-top: 0.2rem; max-width: 26rem; }
+    .off-state { padding: 0.12rem 0.5rem; border-radius: 999px; font-size: 0.7rem; font-weight: 700; white-space: nowrap; background: #f3f4f6; color: #4b5563; }
+    .off-state.closed { background: #fef3c7; color: #92400e; }
+    .off-state.synced { background: #dcfce7; color: #15803d; }
+    .off-state.review, .off-state.rejected { background: #fee2e2; color: #b91c1c; }
+    .off-actions { display: flex; gap: 0.3rem; justify-content: flex-end; white-space: nowrap; }
+    .off-foot { display: flex; justify-content: flex-end; margin-top: 0.75rem; }
     .top-stat {
+      border: 0; cursor: pointer; font: inherit; text-align: left;
       display: flex; align-items: center; gap: 0.4rem;
       height: 34px; padding: 0 0.7rem;
       border-radius: 9px; background: var(--c-success-soft);
@@ -1214,6 +1329,8 @@ import { VerticalService } from '../../core/vertical/vertical.service';
       background: var(--c-warning-soft); border-color: var(--c-warning);
       color: var(--c-warning-fg); font-weight: 700;
     }
+    .tkm-addr { cursor: pointer; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tkm-addr.missing { background: var(--c-warning-soft); border-color: var(--c-warning); color: var(--c-warning-fg); }
     .tkm-spacer { flex: 1; }
 
     .tk-lines { flex: 1; min-height: 0; overflow-y: auto; }
@@ -1612,6 +1729,17 @@ import { VerticalService } from '../../core/vertical/vertical.service';
     .oc-main { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
     .oc-meta { font-size: 0.76rem; color: var(--c-text-muted); }
     .oc-time { display: block; }
+    .oc-held {
+      margin-left: 0.35rem; padding: 0.05rem 0.4rem; border-radius: 4px;
+      background: #fef3c7; color: #92400e;
+      font-size: 0.66rem; font-weight: 700; text-transform: uppercase; vertical-align: middle;
+    }
+    .oc-note { font-size: 0.8rem; font-style: italic; color: var(--till-ink); }
+    .tkm-staff {
+      max-width: 11rem; padding: 0.12rem 0.3rem;
+      border: 1px solid var(--c-border); border-radius: 6px;
+      background: #fff; font-size: 0.72rem; color: inherit;
+    }
     .oc-money { text-align: right; display: flex; flex-direction: column; gap: 0.1rem; }
     .oc-due { font-size: 0.7rem; font-weight: 800; color: var(--c-warning-fg); }
     .oc-paid { font-size: 0.7rem; font-weight: 800; color: var(--c-success); }
@@ -1693,8 +1821,46 @@ export class PosComponent {
   private readonly customersApi = inject(CustomersApi);
   private readonly modGroupsApi = inject(ModifierGroupsApi);
   private readonly ordersApi = inject(OrdersApi);
+  protected readonly connectivity = inject(ConnectivityService);
+  protected readonly local = inject(LocalOrdersService);
+  protected readonly sync = inject(OfflineSyncService);
+  protected readonly offlinePanelOpen = signal(false);
+
+  protected offlineStateLabel(state: LocalSaleState): string {
+    return { open: 'In progress', closed: 'Waiting to send', synced: 'Sent', review: 'Sent — check it', rejected: 'Not accepted' }[state];
+  }
+
+  /** Put a ticket that was being rung up offline back on the screen. */
+  protected resumeLocal(o: OrderDto): void {
+    this.order.set(o);
+    this.offlinePanelOpen.set(false);
+    this.setPay(Math.max(0, o.balance));
+  }
   private readonly notify = inject(NotificationService);
   protected readonly auth = inject(AuthService);
+  private readonly route = inject(ActivatedRoute);
+
+  /** Staff who can be put down as having served a ticket at the selected branch. */
+  protected readonly staff = signal<ServiceStaffDto[]>([]);
+
+  /** A restaurant has servers; a shop floor has sales reps. Same field, different word. */
+  protected staffLabel(): string {
+    return this.vertical.can('dineIn') ? 'Server' : 'Sales rep';
+  }
+
+  protected setServiceStaff(userId: string, select: HTMLSelectElement): void {
+    const o = this.order();
+    if (!o) return;
+    this.ordersApi.setServiceStaff(o.id, userId || null).subscribe({
+      next: updated => this.order.set(updated),
+      error: err => {
+        // The model never changed, so Angular won't repaint the select — put it back by
+        // hand or it would go on showing a server the ticket doesn't have.
+        select.value = o.serviceStaffId ?? '';
+        this.notify.error(userMessage(err));
+      }
+    });
+  }
 
   // ---- till chrome ----
   /** Wall clock for the status bar; a minute's resolution is plenty. */
@@ -1808,6 +1974,38 @@ export class PosComponent {
     if (this.order()) return;
     this.newType = t;
     if (t !== 0) this.newTableId = '';
+    this.syncCatalogType();
+  }
+
+  /** Order type the tiles are currently priced for; null until the first load. */
+  private catalogType: number | null = null;
+
+  /**
+   * A price rule can charge delivery differently from dine-in, so tiles priced for one
+   * order type would misquote another. Reload when the type in play changes.
+   */
+  private syncCatalogType(): void {
+    if (this.catalogType !== null && this.catalogType !== this.activeType()) this.loadCatalog();
+  }
+
+  /** Ask where a delivery order is going. Two short prompts, same as the hold note. */
+  protected setDeliveryAddress(): void {
+    const o = this.order();
+    if (!o) return;
+    const address = prompt('Delivery address:', o.delivery?.address ?? '');
+    if (address === null) return;
+    if (!address.trim()) { this.notify.error('A delivery needs an address.'); return; }
+    const phone = prompt('Contact phone (optional):', o.delivery?.contactPhone ?? '');
+    if (phone === null) return;
+    this.ordersApi.setDelivery(o.id, {
+      address: address.trim(),
+      contactName: o.delivery?.contactName ?? o.customerName ?? null,
+      contactPhone: phone.trim() || null,
+      notes: o.delivery?.notes ?? null
+    }).subscribe({
+      next: updated => { this.order.set(updated); this.notify.success('Address saved. It is on the dispatch board.'); },
+      error: err => this.notify.error(userMessage(err))
+    });
   }
 
   /** Park anything open, then start a fresh ticket. */
@@ -1938,12 +2136,18 @@ export class PosComponent {
 
   /** Pull a parked or closed ticket back onto the screen. */
   protected resumeOrder(row: OrderSummaryDto): void {
-    this.ordersApi.get(row.id).subscribe({
+    // Taking a held ticket back clears the hold, so it stops showing as held on other
+    // tills. Anything else (an open table, a closed sale) is only being looked at.
+    const fetch = row.heldAt && row.status === OrderStatus.Open
+      ? this.ordersApi.resume(row.id)
+      : this.ordersApi.get(row.id);
+    fetch.subscribe({
       next: o => {
         this.order.set(o);
         this.ordersPanelOpen.set(false);
         this.payAmount = 0;
         this.foundCustomer.set(null);
+        this.refreshOrderLists();
       },
       error: err => this.notify.error(userMessage(err))
     });
@@ -1956,9 +2160,28 @@ export class PosComponent {
    */
   protected parkOrder(): void {
     const o = this.order();
-    this.resetOrder();
-    this.refreshOrderLists();
-    if (o) this.notify.info(`${o.orderNumber || 'Ticket'} parked — reopen it from Orders.`);
+    if (!o) return;
+
+    // Only a ticket with something on it is worth marking as held. An empty or already
+    // closed one is just cleared off the screen, as before.
+    if (o.status !== OrderStatus.Open || o.lines.length === 0) {
+      this.resetOrder();
+      this.refreshOrderLists();
+      return;
+    }
+
+    // Optional, but it's what tells three held tickets apart ten minutes later.
+    const note = prompt('Hold this ticket — add a note to find it by (optional):', o.holdNote ?? '');
+    if (note === null) return;   // Esc / Cancel: keep working on the ticket
+
+    this.ordersApi.hold(o.id, note.trim() || null).subscribe({
+      next: () => {
+        this.resetOrder();
+        this.refreshOrderLists();
+        this.notify.info(`${o.orderNumber || 'Ticket'} held — reopen it from Orders (F4).`);
+      },
+      error: err => this.notify.error(userMessage(err))
+    });
   }
 
   protected clearCart(): void {
@@ -2126,6 +2349,18 @@ export class PosComponent {
     this.tables().filter(t => t.branchId === this.branchId && t.isActive));
 
   constructor() {
+    this.local.prime();
+    // Back online: prices and open tickets may have moved while this till was cut off.
+    let wasOnline = this.connectivity.online();
+    effect(() => {
+      const online = this.connectivity.online();
+      if (online && !wasOnline) untracked(() => { this.local.prime(); this.loadCatalog(); this.refreshOrderLists(); });
+      wasOnline = online;
+    });
+
+    // Resuming a ticket of another order type must re-price the tiles too.
+    effect(() => { this.order(); untracked(() => this.syncCatalogType()); });
+
     // A till shows the time; refresh it rather than freezing at first paint.
     setInterval(() => this.now.set(new Date()), 30_000);
 
@@ -2159,6 +2394,7 @@ export class PosComponent {
       const match = active && list.some(b => b.id === active) ? active : list[0].id;
       this.branchId = match;
       this.onBranchChange();
+      this.openLinkedOrder(list);
 
       if (active && active !== match) {
         this.notify.info('Your saved location isn\'t available here — using ' +
@@ -2171,20 +2407,73 @@ export class PosComponent {
   }
 
   /**
+   * Arriving with ?order=… puts that ticket on the till — how a converted quotation
+   * lands here ready to be paid. The till follows the ticket to its own branch, since a
+   * ticket is only ever worked on at the outlet it was opened against.
+   */
+  private openLinkedOrder(branches: BranchDto[]): void {
+    const id = this.route.snapshot.queryParamMap.get('order');
+    if (!id) return;
+    this.ordersApi.get(id).subscribe({
+      next: o => {
+        if (o.branchId !== this.branchId) {
+          if (!branches.some(b => b.id === o.branchId)) {
+            this.notify.error(`${o.orderNumber || 'That ticket'} belongs to a branch you can't work at.`);
+            return;
+          }
+          this.branchId = o.branchId;
+          this.onBranchChange();
+        }
+        this.order.set(o);
+        this.setPay(Math.max(0, o.balance));
+      },
+      error: err => this.notify.error(userMessage(err))
+    });
+  }
+
+  /**
    * Catalogue for the selected branch. Reloaded on every branch change: price rules are
    * branch-scoped, so the same product can ring up at a different price per outlet, and
    * a stale tile would quote the wrong one.
    */
+  private warmedBranch = '';
+
+  /**
+   * Prices can differ by order type, and each type is its own request. Fetch the other
+   * two once while connected so switching to Delivery still works when cut off.
+   */
+  private warmOtherOrderTypes(loaded: OrderType): void {
+    if (!this.connectivity.online() || this.warmedBranch === this.branchId) return;
+    this.warmedBranch = this.branchId;
+    for (const t of [OrderType.DineIn, OrderType.Takeaway, OrderType.Delivery]) {
+      if (t !== loaded) this.productsApi.list({ branchId: this.branchId || undefined, orderType: t }).subscribe({ error: () => {} });
+    }
+  }
+
   private loadCatalog(): void {
     this.loadingProducts.set(true);
     this.categoriesApi.list().subscribe({
       next: list => this.categories.set(list),
       error: err => this.notify.error(userMessage(err))
     });
-    this.productsApi.list({ branchId: this.branchId || undefined }).subscribe({
-      next: list => { this.products.set(list); this.loadingProducts.set(false); },
+    const type = this.activeType();
+    this.catalogType = type;
+    this.productsApi.list({ branchId: this.branchId || undefined, orderType: type }).subscribe({
+      next: list => {
+        this.products.set(list);
+        this.loadingProducts.set(false);
+        // What is on the tiles is what an offline sale will be priced from.
+        this.local.setCatalog(list);
+        this.warmOtherOrderTypes(type);
+      },
       error: err => {
         this.loadingProducts.set(false);
+        // Cut off, and this order type's prices were never loaded on this device: keep
+        // the tiles that are here. The sale is sent with the price actually charged.
+        if (isUnreachable(err) && this.products().length > 0) {
+          this.notify.info('Offline — showing the last prices this till loaded.');
+          return;
+        }
         this.products.set([]);
         // Silence here made an unreachable API look like an empty shop.
         this.notify.error(userMessage(err));
@@ -2211,6 +2500,11 @@ export class PosComponent {
     this.location.select(this.branchId);
     // Parked tickets belong to a branch, so the badge follows the selected one.
     this.refreshOrderLists();
+    // So does who can be put down as serving.
+    this.ordersApi.serviceStaff(this.branchId).subscribe({
+      next: list => this.staff.set(list),
+      error: () => this.staff.set([])
+    });
   }
 
   lookupCustomer(): void {
@@ -2305,7 +2599,21 @@ export class PosComponent {
 
   /** Add the item, stopping for modifiers when the product has any. */
   private pickProduct(product: ProductDto): void {
-    this.modGroupsApi.getForProduct(product.id).subscribe(groups => {
+    // A ticket rung up offline, or a server that just dropped: use the options this
+    // till already has rather than leave the tap doing nothing.
+    const offerLocal = () => {
+      const groups = this.local.modifierGroupsFor(product.id);
+      if (groups.length === 0) { this.addLine(product, []); return; }
+      const selected = new Set<string>();
+      for (const g of groups) for (const m of g.modifiers) if (m.isDefault) selected.add(m.id);
+      this.modifierPicker.set({ product, groups, selected });
+    };
+    const o = this.order();
+    if (!this.connectivity.online() || (o && this.local.owns(o.id))) { offerLocal(); return; }
+
+    this.modGroupsApi.getForProduct(product.id).subscribe({ error: err => {
+      if (isUnreachable(err)) offerLocal(); else this.notify.error(userMessage(err));
+    }, next: groups => {
       if (groups.length === 0) {
         this.addLine(product, []);
         return;
@@ -2319,8 +2627,8 @@ export class PosComponent {
           for (const m of g.modifiers) if (m.isDefault) selected.add(m.id);
         }
         this.modifierPicker.set({ product, groups: groupsWithMods, selected });
-      });
-    });
+      }).catch(() => offerLocal());
+    }});
   }
 
   toggleModifier(modifierId: string, checked: boolean, maxSelectInGroup: number): void {
