@@ -64,7 +64,7 @@ export class LocalOrdersService {
   private modifiers = new Map<string, { name: string; price: number }>();
   private groups = new Map<string, ModifierGroupDto>();
   private productGroups = new Map<string, string[]>();
-  private kotNames: [string, string] = ['Kitchen', 'KOT 2'];
+  private kotPrinters: [string | null, string | null] = [null, null];
 
   /** Resolves once the sales saved on this device have been read back. */
   readonly ready: Promise<void> = this.load();
@@ -106,7 +106,7 @@ export class LocalOrdersService {
       next: r => this.taxRates = r, error: () => {}
     });
     this.http.get<BusinessSettingsDto>(`${api}/settings/business`).subscribe({
-      next: b => this.kotNames = [b.kot1PrinterName?.trim() || 'Kitchen', b.kot2PrinterName?.trim() || 'KOT 2'],
+      next: b => this.kotPrinters = [b.kot1PrinterName?.trim() || null, b.kot2PrinterName?.trim() || null],
       error: () => {}
     });
     this.http.get<{ productId: string; modifierGroupId: string }[]>(`${api}/products/modifier-group-map`).subscribe({
@@ -263,8 +263,8 @@ export class LocalOrdersService {
       return reprint ? l : { ...l, kitchenSentQuantity: l.quantity };
     });
     const out: KotSlipDto[] = [];
-    if (slips[0].length) out.push({ station: 1, name: this.kotNames[0], lines: slips[0] });
-    if (slips[1].length) out.push({ station: 2, name: this.kotNames[1], lines: slips[1] });
+    if (slips[0].length) out.push({ station: 1, name: 'Kitchen', lines: slips[0], printerName: this.kotPrinters[0] });
+    if (slips[1].length) out.push({ station: 2, name: 'KOT 2', lines: slips[1], printerName: this.kotPrinters[1] });
     const kot: KotDto = {
       orderId, orderNumber: s.order.orderNumber, typeName: s.order.typeName, tableCode: s.order.tableCode,
       customerName: s.order.customerName, serviceStaffName: s.order.serviceStaffName, orderNotes: s.order.notes,

@@ -4,6 +4,7 @@ import { SettingsApi } from '../../core/api/settings.api';
 import { TaxRatesApi } from '../../core/api/tax-rates.api';
 import { applyServerErrors, userMessage } from '../../core/errors/problem-details.helper';
 import { BusinessSettingsDto, TaxRateDto } from '../../core/models';
+import { PrintAgentService } from '../../core/printing/print-agent.service';
 import { NotificationService } from '../../core/notifications/notification.service';
 
 type Tab = 'general' | 'tax' | 'rewards' | 'prefixes' | 'pos' | 'printers';
@@ -201,19 +202,43 @@ type Tab = 'general' | 'tax' | 'rewards' | 'prefixes' | 'pos' | 'printers';
           @case ('printers') {
             <h3>Printers</h3>
             <p class="muted">
-              Names the POS print bridge passes to the OS — e.g. <code>EPSON TM-T20III</code> or a network share
-              like <code>\\\\bar-pc\\KOT1</code>. Each product's KOT toggles decide which slot it ends up on.
-              Leave a slot empty to fall back to the system default printer.
+              The printer each kitchen slip goes to, named exactly as Windows names it on the till's PC — or
+              <code>tcp://192.168.1.50:9100</code> for a network printer that isn't installed there. Each
+              product's KOT toggles decide which slip it lands on. Receipts always print from the browser,
+              on the PC's default printer.
             </p>
+            @if (agent.printers(); as found) {
+              <p class="agent-ok">
+                ✓ Print agent is running on this PC — {{ found.length }} printer{{ found.length === 1 ? '' : 's' }} found.
+                Pick each from the list as you type.
+              </p>
+            } @else {
+              <p class="agent-off">
+                The print agent is not running on this PC, so slips open in the browser's print window and go to
+                whichever printer you pick there. Start the agent to send kitchen slips straight to the kitchen printer.
+                <button type="button" class="btn" (click)="agent.refresh()">Check again</button>
+              </p>
+            }
+            <datalist id="agent-printers">
+              @for (p of agent.printers() ?? []; track p) { <option [value]="p"></option> }
+            </datalist>
             <div class="form-row">
               <div class="field" [class.invalid]="invalid('kot1PrinterName')">
                 <label>KOT 1 printer</label>
-                <input formControlName="kot1PrinterName" maxlength="100" placeholder="e.g. Kitchen-Main" />
+                <div class="printer-pick">
+                  <input formControlName="kot1PrinterName" maxlength="100" list="agent-printers" placeholder="e.g. Kitchen-Main" />
+                  <button type="button" class="btn" [disabled]="!agent.available() || !form.controls.kot1PrinterName.value"
+                          (click)="testPrint('kot1PrinterName', 'KOT 1')">Test</button>
+                </div>
                 <small class="muted">Used by products with <em>Print on KOT 1</em> enabled.</small>
               </div>
               <div class="field" [class.invalid]="invalid('kot2PrinterName')">
                 <label>KOT 2 printer</label>
-                <input formControlName="kot2PrinterName" maxlength="100" placeholder="e.g. Bar / Cold Station" />
+                <div class="printer-pick">
+                  <input formControlName="kot2PrinterName" maxlength="100" list="agent-printers" placeholder="e.g. Bar / Cold Station" />
+                  <button type="button" class="btn" [disabled]="!agent.available() || !form.controls.kot2PrinterName.value"
+                          (click)="testPrint('kot2PrinterName', 'KOT 2')">Test</button>
+                </div>
                 <small class="muted">Used by products with <em>Print on KOT 2</em> enabled.</small>
               </div>
             </div>
@@ -230,6 +255,12 @@ type Tab = 'general' | 'tax' | 'rewards' | 'prefixes' | 'pos' | 'printers';
     }
   `,
   styles: [`
+    .agent-ok { color: #15803d; background: #dcfce7; padding: 0.5rem 0.75rem; border-radius: 8px; font-size: 0.85rem; }
+    .agent-off { color: #92400e; background: #fef3c7; padding: 0.5rem 0.75rem; border-radius: 8px; font-size: 0.85rem; }
+    .agent-off .btn { margin-left: 0.5rem; }
+    .printer-pick { display: flex; gap: 0.4rem; }
+    .printer-pick input { flex: 1; min-width: 0; }
+
     .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid #e5e7eb; margin-bottom: 1rem; }
     .tab {
       background: none; border: none; padding: 0.5rem 1rem; cursor: pointer;
@@ -246,6 +277,23 @@ export class BusinessSettingsComponent {
   private readonly api = inject(SettingsApi);
   private readonly taxApi = inject(TaxRatesApi);
   private readonly notify = inject(NotificationService);
+  protected readonly agent = inject(PrintAgentService);
+
+  protected testPrint(control: 'kot1PrinterName' | 'kot2PrinterName', label: string): void {
+    const printer = (this.form.controls[control].value ?? '').trim();
+    if (!printer) return;
+    this.agent.print(printer, [
+      { text: label, bold: true, size: 2, align: 'center' },
+      { text: 'Test slip', align: 'center' },
+      { rule: true },
+      { text: '1 x Sample item', bold: true, size: 1 },
+      { text: '   + Sample option' },
+      { rule: true },
+      { text: new Date().toLocaleString(), align: 'right' }
+    ]).then(
+      () => this.notify.success(`Test slip sent to "${printer}".`),
+      (e: Error) => this.notify.error(e.message));
+  }
 
   protected readonly tabs: { key: Tab; label: string }[] = [
     { key: 'general', label: 'General' },

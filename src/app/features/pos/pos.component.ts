@@ -13,12 +13,13 @@ import { ActiveLocationService } from '../../core/active-location/active-locatio
 import { AuthService } from '../../core/auth/auth.service';
 import { userMessage } from '../../core/errors/problem-details.helper';
 import {
-  BranchDto, CategoryDto, ContactType, CustomerDto, ModifierGroupDto, OrderDto,
+  BranchDto, CategoryDto, ContactType, CustomerDto, ModifierGroupDto, KotDto, OrderDto,
   OrderStatus, OrderSummaryDto, OrderType, PaymentMethod, ProductDto, ServiceStaffDto, TableDto
 } from '../../core/models';
 import { ConnectivityService, isUnreachable } from '../../core/offline/connectivity.service';
 import { LocalOrdersService, LocalSaleState } from '../../core/offline/local-orders.service';
 import { OfflineSyncService } from '../../core/offline/offline-sync.service';
+import { PrintAgentService } from '../../core/printing/print-agent.service';
 import { uuid } from '../../core/uuid';
 import { KOT_STORAGE_PREFIX } from '../orders/kot.component';
 import { NotificationService } from '../../core/notifications/notification.service';
@@ -1849,6 +1850,7 @@ export class PosComponent {
   protected readonly connectivity = inject(ConnectivityService);
   protected readonly local = inject(LocalOrdersService);
   protected readonly sync = inject(OfflineSyncService);
+  private readonly printAgent = inject(PrintAgentService);
   protected readonly offlinePanelOpen = signal(false);
 
   protected offlineStateLabel(state: LocalSaleState): string {
@@ -2766,18 +2768,29 @@ export class PosComponent {
     return { key, win };
   }
 
-  /** Print what the kitchen is missing; when it is missing nothing, print the lot again. */
-  protected sendToKitchen(o: OrderDto, slot = this.openKotWindow()): void {
-    if (!slot) return;
+  /**
+   * Print what the kitchen is missing; when it is missing nothing, print the lot again.
+   * With the print agent running on this PC each slip goes straight to its station's
+   * printer. Without it — or for a station with no printer set — the slip opens in a
+   * browser print window instead.
+   */
+  protected sendToKitchen(o: OrderDto, slot?: { key: string; win: Window } | null): void {
+    const viaAgent = this.printAgent.available();
+    if (slot === undefined) slot = viaAgent ? null : this.openKotWindow();
+    if (!slot && !viaAgent) return;
     const reprint = this.kotPending(o) === 0;
     this.ordersApi.kot(o.id, reprint).subscribe({
       next: kot => {
         if (kot.slips.length === 0) {
-          slot.win.close();
+          slot?.win.close();
           this.notify.info('Nothing new to send to the kitchen.');
           return;
         }
-        localStorage.setItem(KOT_STORAGE_PREFIX + slot.key, JSON.stringify(kot));
+        if (slot) {
+          localStorage.setItem(KOT_STORAGE_PREFIX + slot.key, JSON.stringify(kot));
+        } else {
+          void this.printKotViaAgent(kot);
+        }
         if (reprint) return;
         // Mirror what the server just recorded, without a second round trip.
         const current = this.order();
@@ -2785,8 +2798,32 @@ export class PosComponent {
           this.order.set({ ...current, lines: current.lines.map(l => ({ ...l, kitchenSentQuantity: l.quantity })) });
         }
       },
-      error: err => { slot.win.close(); this.notify.error(userMessage(err)); }
+      error: err => { slot?.win.close(); this.notify.error(userMessage(err)); }
     });
+  }
+
+  private async printKotViaAgent(kot: KotDto): Promise<void> {
+    const unrouted = kot.slips.filter(s => !s.printerName);
+    let printed = 0;
+    for (const slip of kot.slips.filter(s => !!s.printerName)) {
+      try {
+        await this.printAgent.print(slip.printerName!, this.printAgent.kotLines(kot, slip));
+        printed++;
+      } catch (e) {
+        // The items are already marked as sent, so say exactly how to get the paper out.
+        this.notify.error(`${slip.name} slip did not print: ${(e as Error).message} Fix the printer, then press Kitchen to print it again.`);
+      }
+    }
+    if (printed > 0) this.notify.success(printed === 1 ? 'Sent to the kitchen printer.' : `Sent to ${printed} kitchen printers.`);
+    if (unrouted.length > 0) {
+      // No printer chosen for this station: fall back to the browser's print window.
+      const key = uuid();
+      localStorage.setItem(KOT_STORAGE_PREFIX + key, JSON.stringify({ ...kot, slips: unrouted }));
+      if (!window.open(`/kot/${key}`, '_blank', 'width=420,height=720')) {
+        localStorage.removeItem(KOT_STORAGE_PREFIX + key);
+        this.notify.error(`${unrouted.map(s => s.name).join(' and ')} has no printer chosen in Settings → Printers, and the print window was blocked.`);
+      }
+    }
   }
 
   /**
@@ -2798,7 +2835,8 @@ export class PosComponent {
     if (this.finalising() || o.balance <= 0.001) return;
     this.finalising.set(true);
     // A counter sale is paid and gone in one tap, so that tap is also the kitchen's cue.
-    const kotSlot = this.vertical.can('kitchen') && this.kotPending(o) > 0 ? this.openKotWindow() : null;
+    const wantsKot = this.vertical.can('kitchen') && this.kotPending(o) > 0;
+    const kotSlot = wantsKot && !this.printAgent.available() ? this.openKotWindow() : null;
 
     const amount = Math.round(o.balance * 100) / 100;
     this.ordersApi.addPayment(o.id, {
@@ -2816,7 +2854,7 @@ export class PosComponent {
             this.order.set(closed);
             this.notify.success(`${closed.orderNumber} paid ${amount.toFixed(2)} — done.`);
             this.refreshOrderLists();
-            if (kotSlot) this.sendToKitchen(closed, kotSlot);
+            if (wantsKot && (kotSlot || this.printAgent.available())) this.sendToKitchen(closed, kotSlot);
           },
           error: err => {
             this.finalising.set(false);
@@ -2877,6 +2915,13 @@ export class PosComponent {
   }
 
   printReceipt(orderId: string): void {
+    // Printing the bill is also the moment the kitchen should hear about anything it
+    // hasn't. Only with the agent: a second browser window from one click gets blocked.
+    const current = this.order();
+    if (current?.id === orderId && current.status !== OrderStatus.Voided && this.printAgent.available()
+        && this.vertical.can('kitchen') && this.kotPending(current) > 0) {
+      this.sendToKitchen(current, null);
+    }
     // Open in a new window — receipt component auto-fires window.print() once it loads.
     // Fallback to same-tab navigation if popups are blocked.
     const w = window.open(`/receipt/${orderId}`, '_blank', 'width=420,height=720');

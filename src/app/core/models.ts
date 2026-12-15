@@ -816,6 +816,8 @@ export interface KotSlipDto {
   station: number;
   name: string;
   lines: KotLineDto[];
+  /** The printer set for this station in Settings, or null when none is. */
+  printerName?: string | null;
 }
 
 export interface KotDto {
