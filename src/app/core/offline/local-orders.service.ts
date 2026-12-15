@@ -4,9 +4,10 @@ import { Observable, of, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../auth/auth.service';
 import {
-  AddOrderLineRequest, AddPaymentRequest, ModifierGroupDto, ModifierGroupSummaryDto, OpenOrderRequest,
+  AddOrderLineRequest, AddPaymentRequest, BusinessSettingsDto, KotDto, KotLineDto, KotSlipDto, ModifierGroupDto, ModifierGroupSummaryDto, OpenOrderRequest,
   OrderDto, OrderLineDto, OrderStatus, ProductDto, TaxRateDto
 } from '../models';
+import { uuid } from '../uuid';
 import { offlineDb } from './offline-db';
 
 /**
@@ -28,6 +29,8 @@ export interface LocalSale {
   message: string | null;
   serverOrderNumber: string | null;
   syncedAt: string | null;
+  /** Which kitchen slips each line belongs on, noted when the line was added. */
+  kotRoute?: Record<string, { k1: boolean; k2: boolean }>;
 }
 
 const TYPE_NAMES = ['DineIn', 'Takeaway', 'Delivery'];
@@ -61,6 +64,7 @@ export class LocalOrdersService {
   private modifiers = new Map<string, { name: string; price: number }>();
   private groups = new Map<string, ModifierGroupDto>();
   private productGroups = new Map<string, string[]>();
+  private kotNames: [string, string] = ['Kitchen', 'KOT 2'];
 
   /** Resolves once the sales saved on this device have been read back. */
   readonly ready: Promise<void> = this.load();
@@ -101,6 +105,10 @@ export class LocalOrdersService {
     this.http.get<TaxRateDto[]>(`${api}/tax-rates`, { params: { includeInactive: false } }).subscribe({
       next: r => this.taxRates = r, error: () => {}
     });
+    this.http.get<BusinessSettingsDto>(`${api}/settings/business`).subscribe({
+      next: b => this.kotNames = [b.kot1PrinterName?.trim() || 'Kitchen', b.kot2PrinterName?.trim() || 'KOT 2'],
+      error: () => {}
+    });
     this.http.get<{ productId: string; modifierGroupId: string }[]>(`${api}/products/modifier-group-map`).subscribe({
       next: links => {
         const map = new Map<string, string[]>();
@@ -134,7 +142,7 @@ export class LocalOrdersService {
   open(body: OpenOrderRequest): Observable<OrderDto> {
     const user = this.auth.user();
     if (!user) return refuse('Sign in to ring up a sale.');
-    const id = crypto.randomUUID();
+    const id = uuid();
     const currency = [...this.products.values()][0]?.basePriceCurrency ?? 'PKR';
     const order: OrderDto = {
       id, orderNumber: `OFF-${id.slice(-6).toUpperCase()}`,
@@ -169,14 +177,16 @@ export class LocalOrdersService {
       const mods = body.modifierIds.map(id => ({ id, m: this.modifiers.get(id) }));
       if (mods.some(x => !x.m)) return 'That option is not available offline.';
       const rate = this.taxRateFor(p);
+      const lineId = uuid();
+      this.pendingRoute = { lineId, k1: !!p.printOnKot1, k2: !!p.printOnKot2 };
       o.lines.push(this.priced({
-        id: crypto.randomUUID(), productId: p.id, productSku: p.sku ?? '', productName: p.name,
+        id: lineId, productId: p.id, productSku: p.sku ?? '', productName: p.name,
         quantity: body.quantity, unitPriceAmount: p.effectivePriceAmount ?? p.basePriceAmount,
         currency: o.currency, notes: body.notes,
         subtotal: 0, taxRateId: rate?.id ?? null, taxRatePercentage: rate?.percentage ?? 0,
         taxAmount: 0, lineGrandTotal: 0,
         modifiers: mods.map(x => ({
-          id: crypto.randomUUID(), modifierId: x.id, name: x.m!.name, priceAdjustmentAmount: x.m!.price
+          id: uuid(), modifierId: x.id, name: x.m!.name, priceAdjustmentAmount: x.m!.price
         }))
       }));
       return null;
@@ -211,7 +221,7 @@ export class LocalOrdersService {
     return this.edit(orderId, o => {
       if (!(body.amount > 0)) return 'Payment must be more than zero.';
       o.payments.push({
-        id: crypto.randomUUID(), method: body.method,
+        id: uuid(), method: body.method,
         methodName: METHOD_NAMES[body.method] ?? String(body.method),
         amount: body.amount, currency: o.currency, reference: body.reference,
         paidAt: new Date().toISOString()
@@ -230,6 +240,41 @@ export class LocalOrdersService {
       o.closedAt = new Date().toISOString();
       return null;
     }, 'closed');
+  }
+
+  private pendingRoute: { lineId: string; k1: boolean; k2: boolean } | null = null;
+
+  /**
+   * The kitchen slip for a ticket rung up offline — worked out here, since the server
+   * that normally does it is the thing that's missing. Same rules: only what the kitchen
+   * hasn't seen, unrouted items on the first slip.
+   */
+  kot(orderId: string, reprint: boolean): Observable<KotDto> {
+    const s = this.find(orderId);
+    if (!s) return refuse('That sale is not on this device.');
+    const slips: [KotLineDto[], KotLineDto[]] = [[], []];
+    const lines = s.order.lines.map(l => {
+      const qty = reprint ? l.quantity : l.quantity - (l.kitchenSentQuantity ?? 0);
+      if (qty === 0) return l;
+      const dto: KotLineDto = { quantity: qty, productName: l.productName, modifiers: l.modifiers.map(m => m.name), notes: l.notes };
+      const r = s.kotRoute?.[l.id];
+      if (r?.k1 || !r?.k2) slips[0].push(dto);
+      if (r?.k2) slips[1].push(dto);
+      return reprint ? l : { ...l, kitchenSentQuantity: l.quantity };
+    });
+    const out: KotSlipDto[] = [];
+    if (slips[0].length) out.push({ station: 1, name: this.kotNames[0], lines: slips[0] });
+    if (slips[1].length) out.push({ station: 2, name: this.kotNames[1], lines: slips[1] });
+    const kot: KotDto = {
+      orderId, orderNumber: s.order.orderNumber, typeName: s.order.typeName, tableCode: s.order.tableCode,
+      customerName: s.order.customerName, serviceStaffName: s.order.serviceStaffName, orderNotes: s.order.notes,
+      printedAt: new Date().toISOString(), isReprint: reprint, slips: out
+    };
+    if (reprint || out.length === 0) return of(kot);
+    const next: LocalSale = { ...s, order: { ...s.order, lines } };
+    return new Observable<KotDto>(sub => {
+      this.save(next).subscribe({ next: () => { sub.next(kot); sub.complete(); }, error: e => sub.error(e) });
+    });
   }
 
   /** A local ticket that is thrown away never existed as far as the server is concerned. */
@@ -292,7 +337,10 @@ export class LocalOrdersService {
     o.grandTotalAmount = round4(o.subtotalAmount + o.taxAmount);
     o.paidTotal = round4(o.payments.reduce((n, p) => n + p.amount, 0));
     o.balance = round4(o.grandTotalAmount - o.paidTotal);
-    return this.save({ ...s, state: then, order: o });
+    const route = this.pendingRoute;
+    this.pendingRoute = null;
+    const kotRoute = route ? { ...(s.kotRoute ?? {}), [route.lineId]: { k1: route.k1, k2: route.k2 } } : s.kotRoute;
+    return this.save({ ...s, state: then, order: o, kotRoute });
   }
 
   /**

@@ -800,6 +800,35 @@ export interface OrderLineDto {
   taxAmount: number;
   lineGrandTotal: number;
   modifiers: OrderLineModifierDto[];
+  /** How many the kitchen has already been sent; differs from quantity when something is waiting to go. */
+  kitchenSentQuantity?: number;
+}
+
+export interface KotLineDto {
+  /** Negative: the kitchen must take that many off. */
+  quantity: number;
+  productName: string;
+  modifiers: string[];
+  notes: string | null;
+}
+
+export interface KotSlipDto {
+  station: number;
+  name: string;
+  lines: KotLineDto[];
+}
+
+export interface KotDto {
+  orderId: string;
+  orderNumber: string | null;
+  typeName: string;
+  tableCode: string | null;
+  customerName: string | null;
+  serviceStaffName: string | null;
+  orderNotes: string | null;
+  printedAt: string;
+  isReprint: boolean;
+  slips: KotSlipDto[];
 }
 
 export interface PaymentDto {

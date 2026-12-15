@@ -19,6 +19,8 @@ import {
 import { ConnectivityService, isUnreachable } from '../../core/offline/connectivity.service';
 import { LocalOrdersService, LocalSaleState } from '../../core/offline/local-orders.service';
 import { OfflineSyncService } from '../../core/offline/offline-sync.service';
+import { uuid } from '../../core/uuid';
+import { KOT_STORAGE_PREFIX } from '../orders/kot.component';
 import { NotificationService } from '../../core/notifications/notification.service';
 import { NotificationHostComponent } from '../../shared/notification-host/notification-host.component';
 import { VerticalService } from '../../core/vertical/vertical.service';
@@ -497,10 +499,18 @@ import { VerticalService } from '../../core/vertical/vertical.service';
               </div>
             }
 
-              <div class="tk-actions">
+              <div class="tk-actions" [class.with-kot]="vertical.can('kitchen')">
                 <button type="button" class="act-sm" (click)="parkOrder()">
                   <span>⏸</span><small>Hold</small>
                 </button>
+                @if (vertical.can('kitchen')) {
+                  <button type="button" class="act-sm kot" (click)="sendToKitchen(o)" [disabled]="o.lines.length === 0"
+                          [class.pending]="kotPending(o) > 0"
+                          [title]="kotPending(o) > 0 ? 'Print the new items for the kitchen' : 'Print the whole order for the kitchen again'">
+                    <span>🍳</span><small>{{ kotPending(o) > 0 ? 'Kitchen' : 'Reprint' }}</small>
+                    @if (kotPending(o) > 0) { <em class="kot-badge">{{ kotPending(o) }}</em> }
+                  </button>
+                }
                 <button type="button" class="act-sm" (click)="splitEqually(2)" [disabled]="o.balance <= 0.001">
                   <span>👥</span><small>Split</small>
                 </button>
@@ -512,8 +522,14 @@ import { VerticalService } from '../../core/vertical/vertical.service';
                 </button>
               </div>
             } @else {
-              <div class="tk-actions closed">
+              <div class="tk-actions closed" [class.with-kot]="vertical.can('kitchen') && o.status === 1">
                 <button type="button" class="act-sm" (click)="printReceipt(o.id)"><span>🖨</span><small>Print</small></button>
+                @if (vertical.can('kitchen') && o.status === 1) {
+                  <button type="button" class="act-sm kot" (click)="sendToKitchen(o)" [class.pending]="kotPending(o) > 0">
+                    <span>🍳</span><small>{{ kotPending(o) > 0 ? 'Kitchen' : 'KOT again' }}</small>
+                    @if (kotPending(o) > 0) { <em class="kot-badge">{{ kotPending(o) }}</em> }
+                  </button>
+                }
                 <button type="button" class="act-pay done" (click)="newSale()">
                   <span class="ap-text">{{ o.statusName }} · New sale</span>
                 </button>
@@ -1501,6 +1517,15 @@ import { VerticalService } from '../../core/vertical/vertical.service';
 
       /* A closed ticket only has Print + New sale. */
       &.closed { grid-template-columns: 74px minmax(0, 1fr); }
+      &.with-kot { grid-template-columns: 62px 62px 62px minmax(0, 1fr); }
+      &.closed.with-kot { grid-template-columns: 74px 74px minmax(0, 1fr); }
+      .kot { position: relative; }
+      .kot.pending { border-color: var(--c-warning); background: var(--c-warning-soft); }
+      .kot-badge {
+        position: absolute; top: 3px; right: 3px; min-width: 17px; height: 17px; padding: 0 4px;
+        border-radius: 9px; background: var(--c-warning); color: #fff;
+        font-size: 0.66rem; font-weight: 700; font-style: normal; line-height: 17px; text-align: center;
+      }
     }
     .act-sm {
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.1rem;
@@ -2678,7 +2703,16 @@ export class PosComponent {
       modifierIds
     }).subscribe({
       next: updated => { this.order.set(updated); this.payAmount = updated.balance; },
-      error: err => this.notify.error(userMessage(err))
+      error: err => {
+        // The connection dropped with an empty ticket on screen. Nothing is on it yet,
+        // so ring this item up as an offline sale instead of stopping the cashier.
+        if (isUnreachable(err) && o.lines.length === 0 && !this.local.owns(o.id) && this.order()?.id === o.id) {
+          this.order.set(null);
+          this.openOrder(() => this.addLine(product, modifierIds));
+          return;
+        }
+        this.notify.error(userMessage(err));
+      }
     });
   }
 
@@ -2711,6 +2745,50 @@ export class PosComponent {
   /** Guards the one-tap buttons against a double press mid-round-trip. */
   protected readonly finalising = signal(false);
 
+  // ---- Kitchen order ticket ------------------------------------------------
+
+  /** Lines the kitchen hasn't been told about (new, or changed since the last slip). */
+  protected kotPending(o: OrderDto): number {
+    return o.lines.filter(l => l.quantity !== (l.kitchenSentQuantity ?? 0)).length;
+  }
+
+  /**
+   * The print window has to be opened in the same breath as the click, or the browser
+   * blocks it as a pop-up; the slip's contents follow once the server has answered.
+   */
+  private openKotWindow(): { key: string; win: Window } | null {
+    const key = uuid();
+    const win = window.open(`/kot/${key}`, '_blank', 'width=420,height=720');
+    if (!win) {
+      this.notify.error('The kitchen slip was blocked. Allow pop-ups for this site, then press Kitchen again.');
+      return null;
+    }
+    return { key, win };
+  }
+
+  /** Print what the kitchen is missing; when it is missing nothing, print the lot again. */
+  protected sendToKitchen(o: OrderDto, slot = this.openKotWindow()): void {
+    if (!slot) return;
+    const reprint = this.kotPending(o) === 0;
+    this.ordersApi.kot(o.id, reprint).subscribe({
+      next: kot => {
+        if (kot.slips.length === 0) {
+          slot.win.close();
+          this.notify.info('Nothing new to send to the kitchen.');
+          return;
+        }
+        localStorage.setItem(KOT_STORAGE_PREFIX + slot.key, JSON.stringify(kot));
+        if (reprint) return;
+        // Mirror what the server just recorded, without a second round trip.
+        const current = this.order();
+        if (current?.id === o.id) {
+          this.order.set({ ...current, lines: current.lines.map(l => ({ ...l, kitchenSentQuantity: l.quantity })) });
+        }
+      },
+      error: err => { slot.win.close(); this.notify.error(userMessage(err)); }
+    });
+  }
+
   /**
    * Take the exact balance by one method and close the ticket in a single action —
    * the overwhelmingly common sale. Anything unusual (split, part payment, change from
@@ -2719,6 +2797,8 @@ export class PosComponent {
   protected quickFinalise(o: OrderDto, method: PaymentMethod | number): void {
     if (this.finalising() || o.balance <= 0.001) return;
     this.finalising.set(true);
+    // A counter sale is paid and gone in one tap, so that tap is also the kitchen's cue.
+    const kotSlot = this.vertical.can('kitchen') && this.kotPending(o) > 0 ? this.openKotWindow() : null;
 
     const amount = Math.round(o.balance * 100) / 100;
     this.ordersApi.addPayment(o.id, {
@@ -2736,15 +2816,18 @@ export class PosComponent {
             this.order.set(closed);
             this.notify.success(`${closed.orderNumber} paid ${amount.toFixed(2)} — done.`);
             this.refreshOrderLists();
+            if (kotSlot) this.sendToKitchen(closed, kotSlot);
           },
           error: err => {
             this.finalising.set(false);
+            kotSlot?.win.close();
             this.notify.error(userMessage(err));
           }
         });
       },
       error: err => {
         this.finalising.set(false);
+        kotSlot?.win.close();
         this.notify.error(userMessage(err));
       }
     });

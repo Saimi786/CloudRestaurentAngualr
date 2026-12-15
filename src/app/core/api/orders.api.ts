@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable, catchError, from, switchMap, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
+  KotDto,
   AddOrderLineRequest, AddPaymentRequest, OpenOrderRequest, OrderDto, OrderStatus, OrderSummaryDto,
   ServiceStaffDto, SetDeliveryRequest
 } from '../models';
@@ -133,6 +134,15 @@ export class OrdersApi {
   setDelivery(orderId: string, body: SetDeliveryRequest): Observable<OrderDto> {
     if (this.local.owns(orderId)) return this.local.notOffline('A delivery address');
     return this.http.put<OrderDto>(`${this.base}/${orderId}/delivery`, body);
+  }
+
+  /**
+   * Send to kitchen: what the kitchen hasn't been told yet, as slips to print, marked as
+   * sent. With `reprint` the whole order comes back and nothing is marked.
+   */
+  kot(orderId: string, reprint = false): Observable<KotDto> {
+    if (this.local.owns(orderId)) return this.local.kot(orderId, reprint);
+    return this.http.post<KotDto>(`${this.base}/${orderId}/kot`, {}, { params: { reprint } });
   }
 
   voidOrder(orderId: string): Observable<OrderDto> {

@@ -26,6 +26,12 @@ export const routes: Routes = [
     title: 'Menu'
   },
   {
+    path: 'kot/:key',
+    canActivate: [authGuard],
+    loadComponent: () =>
+      import('./features/orders/kot.component').then(m => m.KotComponent)
+  },
+  {
     path: 'receipt/:id',
     canActivate: [authGuard],
     loadComponent: () =>
