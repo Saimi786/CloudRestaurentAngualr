@@ -1141,6 +1141,8 @@ export interface RefundDto {
   reason: string | null;
   refundedAt: string;
   lines: RefundLineDto[];
+  /** The part taken off the customer's account instead of paid back. */
+  accountAmount?: number;
 }
 
 export interface RefundLineInput {
@@ -1727,6 +1729,8 @@ export interface CreditSaleDto {
   total: number;
   paid: number;
   outstanding: number;
+  /** Goods returned and taken off the account. */
+  returned?: number;
 }
 
 export interface CustomerReceivableDto {

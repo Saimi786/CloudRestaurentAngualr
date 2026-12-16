@@ -56,9 +56,9 @@ interface LedgerRow {
           <span class="tile-note">by this customer</span>
         </div>
         <div class="cost-tile">
-          <span class="tile-label">On account</span>
+          <span class="tile-label">Credit sales</span>
           <span class="tile-value">{{ receivable()?.creditSalesOutstanding | number:'1.2-2' }}</span>
-          <span class="tile-note">{{ (receivable()?.creditSales?.length ?? 0) }} unpaid credit sale{{ (receivable()?.creditSales?.length ?? 0) === 1 ? '' : 's' }}</span>
+          <span class="tile-note">{{ (receivable()?.creditSales?.length ?? 0) }} sale{{ (receivable()?.creditSales?.length ?? 0) === 1 ? '' : 's' }}, before payments collected</span>
         </div>
         <div class="cost-tile">
           <span class="tile-label">Collected</span>
@@ -271,8 +271,10 @@ export class CustomerStatementComponent {
         date: (c.closedAt ?? '').slice(0, 10),
         reference: c.orderNumber ?? '—',
         kind: 'Credit sale',
-        detail: c.paid > 0
-          ? `${c.total.toFixed(2)} sale, ${c.paid.toFixed(2)} paid at the till`
+        detail: c.paid > 0 || c.returned
+          ? `${c.total.toFixed(2)} sale`
+            + (c.paid > 0 ? `, ${c.paid.toFixed(2)} paid at the till` : '')
+            + (c.returned ? `, ${c.returned.toFixed(2)} returned` : '')
           : 'Taken on account',
         charge: c.outstanding,
         paid: 0

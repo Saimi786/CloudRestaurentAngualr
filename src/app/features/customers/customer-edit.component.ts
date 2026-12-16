@@ -4,6 +4,7 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { CustomerGroupsApi } from '../../core/api/customer-groups.api';
 import { CustomersApi } from '../../core/api/customers.api';
+import { PaymentsApi } from '../../core/api/payments.api';
 import { applyServerErrors, userMessage } from '../../core/errors/problem-details.helper';
 import {
   ContactType,
@@ -117,8 +118,9 @@ import { NotificationService } from '../../core/notifications/notification.servi
 
       @if (isEdit() && customer(); as c) {
         <p class="muted" style="margin-top:0.5rem;">
-          Current balance:
-          <strong>{{ c.currentBalanceAmount | number:'1.2-2' }} {{ c.currentBalanceCurrency }}</strong>
+          @if (owes() !== null) {
+            Currently owes us: <strong>{{ owes() | number:'1.2-2' }} {{ c.openingBalanceCurrency }}</strong>
+          }
           (opening was {{ c.openingBalanceAmount | number:'1.2-2' }} {{ c.openingBalanceCurrency }})
         </p>
       }
@@ -226,6 +228,7 @@ export class CustomerEditComponent {
   protected noun(): string { return this.isSupplierContext ? 'Supplier' : 'Contact'; }
   protected backLink(): string { return this.isSupplierContext ? '/suppliers' : '/customers'; }
   private readonly router = inject(Router);
+  private readonly paymentsApi = inject(PaymentsApi);
   private readonly notify = inject(NotificationService);
 
   protected readonly id = signal<string | null>(null);
@@ -234,6 +237,8 @@ export class CustomerEditComponent {
   protected readonly loyaltySaving = signal(false);
   protected readonly customer = signal<CustomerDto | null>(null);
   protected readonly customerGroups = signal<CustomerGroupDto[]>([]);
+  /** Opening balance plus credit sales less receipts; null for a pure supplier. */
+  protected readonly owes = signal<number | null>(null);
 
   protected readonly form = this.fb.nonNullable.group({
     type: [ContactType.Customer, [Validators.required]],
@@ -289,6 +294,12 @@ export class CustomerEditComponent {
       this.id.set(routeId);
       this.api.get(routeId).subscribe(c => {
         this.customer.set(c);
+        if (c.type !== ContactType.Supplier) {
+          this.paymentsApi.customerReceivable(c.id).subscribe({
+            next: r => this.owes.set(r.totalReceivable),
+            error: () => {}
+          });
+        }
         this.form.patchValue({
           type: c.type,
           fullName: c.fullName,

@@ -102,7 +102,7 @@ import { RefundDialogComponent } from './refund-dialog.component';
           <div class="payments">
             @for (r of refunds(); track r.id) {
               <div class="row" style="color:#b91c1c;">
-                <span>Refund — {{ r.methodName }}</span>
+                <span>Refund — @if (r.accountAmount) { off account @if (r.accountAmount < r.amount) { {{ r.accountAmount | number:'1.2-2' }} + {{ r.methodName }} } } @else { {{ r.methodName }} }</span>
                 <span class="mono">−{{ r.amount | number:'1.2-2' }}</span>
               </div>
             }

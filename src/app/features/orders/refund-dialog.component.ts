@@ -177,7 +177,9 @@ export class RefundDialogComponent {
     }).subscribe({
       next: r => {
         this.saving.set(false);
-        this.notify.success(`Refunded ${r.amount.toFixed(2)} ${r.currency}.`);
+        this.notify.success(r.accountAmount
+          ? `${r.accountAmount.toFixed(2)} taken off the customer's account. Pay back ${(r.amount - r.accountAmount).toFixed(2)} ${r.currency}.`
+          : `Refunded ${r.amount.toFixed(2)} ${r.currency}.`);
         this.closed.emit(r);
       },
       error: err => {
