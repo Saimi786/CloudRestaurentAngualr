@@ -6,12 +6,21 @@
 /out-tsc
 /bazel-out
 
+# Local settings
+.env
+.env.*
+*.pem
+*.key
+
 # Node
 /node_modules
 npm-debug.log
 yarn-error.log
 
+*.log
+
 # IDEs and editors
+.vs/
 .idea/
 .project
 .classpath

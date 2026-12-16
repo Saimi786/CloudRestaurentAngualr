@@ -21,8 +21,11 @@ export class ImportsApi {
   private readonly http = inject(HttpClient);
   private readonly base = `${environment.apiBaseUrl}/imports`;
 
-  importProducts(file: File): Observable<ImportResultDto> {
-    return this.http.post<ImportResultDto>(`${this.base}/products`, this.formData(file));
+  /** createMissing: add categories and brands named in the file that don't exist yet. */
+  importProducts(file: File, createMissing: boolean): Observable<ImportResultDto> {
+    return this.http.post<ImportResultDto>(`${this.base}/products`, this.formData(file), {
+      params: { createMissing }
+    });
   }
 
   importCustomers(file: File): Observable<ImportResultDto> {

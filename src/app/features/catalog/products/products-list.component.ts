@@ -42,6 +42,7 @@ import { VerticalService } from '../../../core/vertical/vertical.service';
           Show inactive
         </label>
         @if (auth.hasRole('TenantAdmin')) {
+          <a class="btn" routerLink="/imports" [queryParams]="{ type: 'products' }">⬆ Import</a>
           <a class="btn btn-primary" routerLink="/catalog/products/new">+ New Product</a>
         }
       </div>

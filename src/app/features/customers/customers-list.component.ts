@@ -34,6 +34,9 @@ interface CustomerRow {
           <input type="checkbox" [(ngModel)]="includeInactive" (ngModelChange)="reload()" />
           Show inactive
         </label>
+        @if (auth.hasRole('TenantAdmin')) {
+          <a class="btn" routerLink="/imports" [queryParams]="{ type: 'customers' }">⬆ Import</a>
+        }
         @if (auth.hasRole('TenantAdmin') || auth.hasRole('BranchManager') || auth.hasRole('Cashier')) {
           <a class="btn btn-primary" routerLink="/customers/new">+ New Customer</a>
         }

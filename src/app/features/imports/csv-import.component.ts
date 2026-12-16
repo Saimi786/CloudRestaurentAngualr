@@ -1,4 +1,5 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, ElementRef, inject, signal, viewChild } from '@angular/core';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { ImportResultDto, ImportsApi } from '../../core/api/imports.api';
 import { userMessage } from '../../core/errors/problem-details.helper';
 import { NotificationService } from '../../core/notifications/notification.service';
@@ -11,16 +12,22 @@ interface ImportSpec {
   requiredColumns: string[];
   optionalColumns: string[];
   example: string;
+  /** The screen that lists what was imported. */
+  listLink: string;
 }
 
 @Component({
   selector: 'app-csv-import',
   standalone: true,
+  imports: [RouterLink],
   template: `
     <div class="page-header">
       <div>
-        <h1>CSV Import</h1>
+        <h1>Import from Excel / CSV</h1>
         <p class="muted">Bulk-import products, customers, or suppliers. Errors are reported per row — fix and re-upload.</p>
+      </div>
+      <div class="actions">
+        <a class="btn" [routerLink]="active().listLink">Back to {{ active().label.toLowerCase() }}</a>
       </div>
     </div>
 
@@ -28,20 +35,33 @@ interface ImportSpec {
       <div class="form-row" style="align-items:flex-end;">
         <div class="field" style="flex:1;">
           <label>What are you importing?</label>
-          <select [value]="active().key" (change)="select($any($event.target).value)">
+          <select (change)="select($any($event.target).value)">
             @for (s of specs; track s.key) {
-              <option [value]="s.key">{{ s.label }}</option>
+              <option [value]="s.key" [selected]="s.key === active().key">{{ s.label }}</option>
             }
           </select>
         </div>
         <div class="field" style="flex:2;">
           <label>CSV File</label>
-          <input type="file" accept=".csv,text/csv,text/plain"
+          <input #fileInput type="file" accept=".csv,text/csv,text/plain"
                  (change)="onFile($event)" [disabled]="busy()" />
         </div>
         <button class="btn btn-primary" (click)="upload()" [disabled]="!file() || busy()">
           {{ busy() ? 'Uploading…' : 'Import' }}
         </button>
+      </div>
+
+      @if (active().key === 'products') {
+        <label class="small" style="display:flex;align-items:center;gap:0.4rem;margin-top:0.6rem;">
+          <input type="checkbox" [checked]="createMissing()"
+                 (change)="createMissing.set($any($event.target).checked)" />
+          Create categories and brands that don't exist yet
+        </label>
+      }
+
+      <div class="small" style="margin:0.8rem 0;">
+        <button type="button" class="btn btn-sm" (click)="downloadTemplate()">⬇ Download template</button>
+        <span class="muted"> Open it in Excel, replace the sample rows with yours, then File → Save As → <strong>CSV UTF-8</strong>.</span>
       </div>
 
       <div class="muted small" style="margin-top:0.4rem;">
@@ -115,26 +135,29 @@ export class CsvImportComponent {
     {
       key: 'products',
       label: 'Products',
-      requiredColumns: ['SKU', 'Name', 'Category', 'Unit', 'SalePrice'],
-      optionalColumns: ['Brand', 'CostPrice', 'Barcode', 'Description'],
+      listLink: '/catalog/products',
+      requiredColumns: ['Name', 'Category', 'Unit (a unit code, e.g. PCS, KG, LTR)', 'SalePrice'],
+      optionalColumns: ['SKU', 'Brand', 'CostPrice', 'Barcode', 'TrackStock (yes / no)', 'Description'],
       example:
-        'SKU,Name,Category,Unit,Brand,SalePrice,CostPrice,Barcode,Description\n' +
-        'BUR-002,Cheese Burger,Burgers,PCS,House,850,420,BARCODE-001,Quarter pound with cheddar\n' +
-        'PIZ-001,Margherita,Pizza,PCS,,1200,650,,Classic tomato and mozzarella'
+        'Name,Category,Unit,SalePrice,SKU,Brand,CostPrice,Barcode,TrackStock,Description\n' +
+        'Cheese Burger,Burgers,PCS,850,BUR-002,,420,,no,Quarter pound with cheddar\n' +
+        'Cola 500ml,Drinks,PCS,120,DRK-001,,80,SAMPLE-0001,yes,'
     },
     {
       key: 'customers',
       label: 'Customers',
+      listLink: '/customers',
       requiredColumns: ['FullName'],
       optionalColumns: ['Phone', 'Email', 'CustomerGroup', 'OpeningBalance', 'Notes'],
       example:
         'FullName,Phone,Email,CustomerGroup,OpeningBalance,Notes\n' +
-        'Ahmed Khan,+923001234567,ahmed@example.com,Regular,0,Walk-in regular\n' +
-        'Sara Iqbal,+923331122334,sara@example.com,VIP,500,'
+        'Ahmed Khan,0300-1234567,ahmed@example.com,,0,Walk-in regular\n' +
+        'Sara Iqbal,0333-1122334,,,500,'
     },
     {
       key: 'suppliers',
       label: 'Suppliers',
+      listLink: '/suppliers',
       requiredColumns: ['FullName', 'SupplierBusinessName'],
       optionalColumns: ['Phone', 'Email', 'TaxNumber', 'OpeningBalance', 'Notes'],
       example:
@@ -148,6 +171,26 @@ export class CsvImportComponent {
   protected readonly file = signal<File | null>(null);
   protected readonly busy = signal(false);
   protected readonly result = signal<ImportResultDto | null>(null);
+
+  protected readonly createMissing = signal(true);
+  private readonly fileInput = viewChild<ElementRef<HTMLInputElement>>('fileInput');
+
+  constructor() {
+    // Products and Customers link here with ?type=… so the right one is already chosen.
+    const type = inject(ActivatedRoute).snapshot.queryParamMap.get('type');
+    if (type) this.select(type);
+  }
+
+  protected downloadTemplate(): void {
+    const spec = this.active();
+    // The BOM makes Excel read the file as UTF-8, so Urdu names survive.
+    const url = URL.createObjectURL(new Blob(['\uFEFF' + spec.example + '\n'], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${spec.key}-template.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   select(key: string): void {
     const spec = this.specs.find(s => s.key === key);
@@ -168,7 +211,7 @@ export class CsvImportComponent {
     if (!f) return;
     this.busy.set(true);
     const obs =
-      this.active().key === 'products' ? this.api.importProducts(f) :
+      this.active().key === 'products' ? this.api.importProducts(f, this.createMissing()) :
       this.active().key === 'customers' ? this.api.importCustomers(f) :
       this.api.importSuppliers(f);
 
@@ -176,6 +219,11 @@ export class CsvImportComponent {
       next: r => {
         this.busy.set(false);
         this.result.set(r);
+        // Forget the file, so a second click can't send it again and a corrected copy
+        // with the same name is picked up fresh.
+        this.file.set(null);
+        const input = this.fileInput()?.nativeElement;
+        if (input) input.value = '';
         if (r.skippedRows === 0)
           this.notify.success(`Imported ${r.importedRows} rows.`);
         else
