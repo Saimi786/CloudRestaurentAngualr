@@ -2553,7 +2553,7 @@ export class PosComponent {
     });
   }
 
-  openOrder(then?: () => void): void {
+  openOrder(then?: () => void, shareTable = false): void {
     if (!this.branchId || this.opening()) return;
     this.opening.set(true);
     this.ordersApi.open({
@@ -2561,7 +2561,8 @@ export class PosComponent {
       tableId: Number(this.newType) === 0 && this.newTableId ? this.newTableId : null,
       customerId: this.foundCustomer()?.id ?? null,
       type: Number(this.newType) as OrderType,
-      notes: null
+      notes: null,
+      shareTable
     }).subscribe({
       next: o => {
         this.order.set(o);
@@ -2572,6 +2573,15 @@ export class PosComponent {
       },
       error: err => {
         this.opening.set(false);
+        // The table has a ticket already. Nearly always the cashier meant that one.
+        if (err?.status === 409 && !shareTable) {
+          if (confirm(`${userMessage(err)}\n\nStart a second, separate bill on this table?\nCancel to go back and open the existing one.`)) {
+            this.openOrder(then, true);
+          } else {
+            this.queuedProducts.length = 0;
+          }
+          return;
+        }
         this.notify.error(userMessage(err));
       }
     });

@@ -32,5 +32,9 @@ export class DeliveriesApi {
   failed(id: string, reason: string | null): Observable<DeliveryDto> {
     return this.http.post<DeliveryDto>(`${this.base}/${id}/failed`, { reason });
   }
+  /** The rider handed the money in: record it and close the sale. 0 = cash. */
+  settle(id: string, method = 0): Observable<DeliveryDto> {
+    return this.http.post<DeliveryDto>(`${this.base}/${id}/settle`, { method });
+  }
   retry(id: string): Observable<DeliveryDto> { return this.http.post<DeliveryDto>(`${this.base}/${id}/retry`, {}); }
 }

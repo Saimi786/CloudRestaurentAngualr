@@ -12,6 +12,8 @@ export interface ProfitAndLossDto {
   expenseAccounts: PnlAccountRow[];
   totalExpense: number;
   netIncome: number;
+  costOfGoodsSold?: number;
+  grossProfit?: number;
 }
 
 export interface TaxRateRow { ratePercentage: number; taxableSales: number; taxCollected: number; }

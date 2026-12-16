@@ -7,24 +7,9 @@ import { PaymentsApi } from '../../core/api/payments.api';
 import { PurchaseOrdersApi } from '../../core/api/purchase-orders.api';
 import { userMessage } from '../../core/errors/problem-details.helper';
 import {
-  ContactPaymentDto, CustomerDto, PurchaseOrderSummaryDto, SupplierPayableDto
+  CustomerDto, PurchaseOrderSummaryDto, SupplierPayableDto, SupplierStatementDto
 } from '../../core/models';
 import { NotificationService } from '../../core/notifications/notification.service';
-
-/**
- * One line of the running account with a supplier. Bills increase what we owe, payments
- * reduce it, and the balance column carries forward — the shape of a statement anyone in
- * accounts will recognise.
- */
-interface LedgerRow {
-  date: string;
-  reference: string;
-  kind: 'Opening' | 'Bill' | 'Payment';
-  detail: string;
-  charge: number;   // increases what we owe
-  paid: number;     // reduces it
-  balance: number;
-}
 
 @Component({
   selector: 'app-supplier-statement',
@@ -53,20 +38,22 @@ interface LedgerRow {
       <!-- Balance summary -->
       <div class="costing">
         <div class="cost-tile">
-          <span class="tile-label">Currently owed</span>
+          <span class="tile-label">{{ (payable()?.totalPayable ?? 0) < 0 ? 'They owe us' : 'Currently owed' }}</span>
           <span class="tile-value">
-            {{ payable()?.totalPayable | number:'1.2-2' }} <em>{{ payable()?.currency }}</em>
+            {{ owed() | number:'1.2-2' }} <em>{{ payable()?.currency }}</em>
           </span>
           <span class="tile-note">across {{ payable()?.bills?.length ?? 0 }} open bill{{ (payable()?.bills?.length ?? 0) === 1 ? '' : 's' }}</span>
         </div>
         <div class="cost-tile">
           <span class="tile-label">Billed all time</span>
-          <span class="tile-value">{{ totalBilled() | number:'1.2-2' }}</span>
+          <span class="tile-value">{{ statement()?.totalBilled | number:'1.2-2' }}</span>
         </div>
         <div class="cost-tile">
           <span class="tile-label">Paid all time</span>
-          <span class="tile-value">{{ totalPaid() | number:'1.2-2' }}</span>
-          <span class="tile-note">{{ payments().length }} payment{{ payments().length === 1 ? '' : 's' }}</span>
+          <span class="tile-value">{{ statement()?.totalPaid | number:'1.2-2' }}</span>
+          @if (statement()?.totalReturned) {
+            <span class="tile-note">plus {{ statement()?.totalReturned | number:'1.2-2' }} of goods sent back</span>
+          }
         </div>
         <div class="cost-tile">
           <span class="tile-label">Overdue bills</span>
@@ -112,16 +99,16 @@ interface LedgerRow {
                 </tr>
               </thead>
               <tbody>
-                @if (ledger().length === 0) {
+                @if (!statement()?.rows?.length) {
                   <tr><td colspan="6" class="empty">Nothing bought from this supplier yet.</td></tr>
                 } @else {
-                  @for (r of ledger(); track $index) {
+                  @for (r of statement()?.rows; track $index) {
                     <tr>
                       <td>{{ r.date || '—' }}</td>
                       <td class="mono">{{ r.reference }}</td>
                       <td>
                         <span class="kind" [class.k-bill]="r.kind === 'Bill'"
-                              [class.k-pay]="r.kind === 'Payment'">{{ r.kind }}</span>
+                              [class.k-pay]="r.kind === 'Payment' || r.kind === 'Return'">{{ r.kind }}</span>
                         {{ r.detail }}
                       </td>
                       <td class="num" style="text-align:right;">
@@ -235,72 +222,12 @@ export class SupplierStatementComponent {
   protected readonly loading = signal(true);
   protected readonly contact = signal<CustomerDto | null>(null);
   protected readonly payable = signal<SupplierPayableDto | null>(null);
-  protected readonly payments = signal<ContactPaymentDto[]>([]);
+  protected readonly statement = signal<SupplierStatementDto | null>(null);
+  protected readonly owed = computed(() => Math.abs(this.payable()?.totalPayable ?? 0));
   protected readonly purchases = signal<PurchaseOrderSummaryDto[]>([]);
-
-  protected readonly totalPaid = computed(() =>
-    this.payments().reduce((s, p) => s + p.amount, 0));
-
-  /** Open bills only — a settled bill leaves no trace on the payable endpoint. */
-  protected readonly totalBilled = computed(() =>
-    (this.payable()?.bills ?? []).reduce((s, b) => s + b.amount, 0));
 
   protected readonly overdueCount = computed(() =>
     (this.payable()?.bills ?? []).filter(b => b.isOverdue).length);
-
-  /**
-   * Bills and payments interleaved by date with a carried-forward balance. Built here
-   * rather than server-side because both halves are already fetched for the tiles.
-   */
-  protected readonly ledger = computed<LedgerRow[]>(() => {
-    const p = this.payable();
-    if (!p) return [];
-
-    const entries: Omit<LedgerRow, 'balance'>[] = [];
-
-    if (p.openingBalance > 0) {
-      entries.push({
-        date: '', reference: '—', kind: 'Opening',
-        detail: 'Balance carried over at set-up',
-        charge: p.openingBalance, paid: 0
-      });
-    }
-
-    for (const b of p.bills) {
-      entries.push({
-        date: b.billDate,
-        reference: b.number,
-        kind: 'Bill',
-        detail: b.supplierBillReference ? `their #${b.supplierBillReference}` : 'Goods received',
-        charge: b.amount,
-        paid: 0
-      });
-    }
-
-    for (const pay of this.payments()) {
-      entries.push({
-        date: pay.paidOn,
-        reference: pay.number,
-        kind: 'Payment',
-        detail: pay.methodName + (pay.reference ? ` · ${pay.reference}` : ''),
-        charge: 0,
-        paid: pay.amount
-      });
-    }
-
-    // Opening first, then by date; undated entries keep their relative order.
-    entries.sort((a, b) => {
-      if (a.kind === 'Opening') return -1;
-      if (b.kind === 'Opening') return 1;
-      return (a.date || '').localeCompare(b.date || '');
-    });
-
-    let running = 0;
-    return entries.map(e => {
-      running += e.charge - e.paid;
-      return { ...e, balance: running };
-    });
-  });
 
   constructor() {
     const id = this.route.snapshot.paramMap.get('id');
@@ -309,13 +236,13 @@ export class SupplierStatementComponent {
     forkJoin({
       contact: this.customersApi.get(id),
       payable: this.paymentsApi.supplierPayable(id),
-      payments: this.paymentsApi.supplierHistory(id),
+      statement: this.paymentsApi.supplierStatement(id),
       purchases: this.poApi.list({ supplierId: id })
     }).subscribe({
       next: r => {
         this.contact.set(r.contact);
         this.payable.set(r.payable);
-        this.payments.set(r.payments);
+        this.statement.set(r.statement);
         this.purchases.set(r.purchases);
         this.loading.set(false);
       },

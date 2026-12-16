@@ -1,18 +1,21 @@
-import { DatePipe } from '@angular/common';
-import { Component, computed, inject } from '@angular/core';
+import { DatePipe, DecimalPipe } from '@angular/common';
+import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { OrdersApi } from '../../core/api/orders.api';
+import { ReportsApi } from '../../core/api/reports.api';
+import { OrderSummaryDto, SalesSummaryDto, TopProductRow } from '../../core/models';
 import { AuthService } from '../../core/auth/auth.service';
 
 @Component({
   selector: 'app-dashboard',
   standalone: true,
-  imports: [DatePipe, RouterLink],
+  imports: [DatePipe, DecimalPipe, RouterLink],
   template: `
     @if (auth.user(); as user) {
       <div class="page-header">
         <div>
           <h1>{{ greeting() }}, {{ firstName(user.fullName) }} 👋</h1>
-          <p>Here's a quick snapshot of your workspace.</p>
+          <p>{{ now | date:'fullDate' }}</p>
         </div>
         <div class="actions">
           <a class="btn" routerLink="/reports">📈 Reports</a>
@@ -20,45 +23,37 @@ import { AuthService } from '../../core/auth/auth.service';
         </div>
       </div>
 
-      <div class="kpi-grid">
-        <div class="kpi">
-          <div class="kpi-icon">👤</div>
-          <span class="kpi-label">Signed in as</span>
-          <span class="kpi-value" style="font-size:1.1rem;">{{ user.email }}</span>
-          <span class="kpi-meta">{{ user.roles.length }} role{{ user.roles.length === 1 ? '' : 's' }} active</span>
+      @if (canSeeSales) {
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-icon">💰</div>
+            <span class="kpi-label">Sales today</span>
+            <span class="kpi-value">{{ today()?.netRevenue ?? 0 | number:'1.0-2' }}</span>
+            <span class="kpi-meta">
+              @if (today()?.refundTotal) { after {{ today()!.refundTotal | number:'1.0-2' }} refunded }
+              @else { tax included }
+            </span>
+          </div>
+          <div class="kpi">
+            <div class="kpi-icon">🧾</div>
+            <span class="kpi-label">Bills closed today</span>
+            <span class="kpi-value">{{ today()?.orderCount ?? 0 }}</span>
+            <span class="kpi-meta">average {{ average() | number:'1.0-2' }}</span>
+          </div>
+          <div class="kpi">
+            <div class="kpi-icon">🍽️</div>
+            <span class="kpi-label">Open right now</span>
+            <span class="kpi-value">{{ openOrders().length }}</span>
+            <span class="kpi-meta">worth {{ openValue() | number:'1.0-2' }}</span>
+          </div>
+          <div class="kpi">
+            <div class="kpi-icon">⭐</div>
+            <span class="kpi-label">Best seller today</span>
+            <span class="kpi-value" style="font-size:1.1rem;">{{ best()?.name ?? '—' }}</span>
+            <span class="kpi-meta">@if (best(); as b) { {{ b.quantitySold | number:'1.0-2' }} sold } @else { nothing sold yet }</span>
+          </div>
         </div>
-
-        <div class="kpi">
-          <div class="kpi-icon">🏢</div>
-          <span class="kpi-label">Tenant</span>
-          <span class="kpi-value" style="font-size:1rem; font-family:var(--font-mono);">{{ user.tenantId.substring(0, 8) }}</span>
-          <span class="kpi-meta">Token valid until {{ user.expiresAt | date:'shortTime' }}</span>
-        </div>
-
-        <div class="kpi">
-          <div class="kpi-icon">📍</div>
-          <span class="kpi-label">Branch scope</span>
-          <span class="kpi-value" style="font-size:1.2rem;">
-            @if (auth.canAccessAllBranches()) {
-              <span class="badge badge-primary">All branches</span>
-            } @else {
-              {{ auth.branchIds().length }}
-            }
-          </span>
-          <span class="kpi-meta">
-            {{ auth.canAccessAllBranches() ? 'Admin — unrestricted' : 'Branch-scoped user' }}
-          </span>
-        </div>
-
-        <div class="kpi">
-          <div class="kpi-icon">💲</div>
-          <span class="kpi-label">Discount cap</span>
-          <span class="kpi-value">
-            {{ auth.maxDiscountPercent() === null ? 'No cap' : auth.maxDiscountPercent() + '%' }}
-          </span>
-          <span class="kpi-meta">At the POS</span>
-        </div>
-      </div>
+      }
 
       <div class="quick-grid">
         <a class="quick" routerLink="/pos">
@@ -87,19 +82,6 @@ import { AuthService } from '../../core/auth/auth.service';
         </a>
       </div>
 
-      <div class="panel info-panel">
-        <h2>Session details</h2>
-        <dl>
-          <dt>Roles</dt>
-          <dd>
-            @for (r of user.roles; track r) {
-              <span class="badge badge-primary" style="margin-right:0.25rem;">{{ r }}</span>
-            }
-          </dd>
-          <dt>Token expires</dt><dd>{{ user.expiresAt | date:'medium' }}</dd>
-          <dt>User ID</dt><dd class="mono">{{ user.userId }}</dd>
-        </dl>
-      </div>
     }
   `,
   styles: [`
@@ -136,23 +118,39 @@ import { AuthService } from '../../core/auth/auth.service';
       background: var(--c-primary-soft);
       font-size: 1.25rem;
     }
-    .info-panel {
-      max-width: 760px;
-      h2 { margin: 0 0 0.85rem; font-size: 1.05rem; }
-      dl {
-        display: grid;
-        grid-template-columns: max-content 1fr;
-        gap: 0.6rem 1.5rem;
-        margin: 0;
-      }
-      dt { font-weight: 600; color: var(--c-text-muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
-      dd { margin: 0; color: var(--c-text); font-size: 0.9rem; }
-      dd.mono { font-family: var(--font-mono); font-size: 0.82rem; }
-    }
   `]
 })
 export class DashboardComponent {
   protected readonly auth = inject(AuthService);
+  private readonly reports = inject(ReportsApi);
+  private readonly orders = inject(OrdersApi);
+
+  protected readonly now = new Date();
+  /** Takings are the owner's and manager's business, as they are on the reports page. */
+  protected readonly canSeeSales = ['SuperAdmin', 'TenantAdmin', 'BranchManager'].some(r => this.auth.hasRole(r));
+  protected readonly today = signal<SalesSummaryDto | null>(null);
+  protected readonly best = signal<TopProductRow | null>(null);
+  protected readonly openOrders = signal<OrderSummaryDto[]>([]);
+  protected readonly openValue = computed(() => this.openOrders().reduce((s, o) => s + o.grandTotalAmount, 0));
+  protected readonly average = computed(() => {
+    const t = this.today();
+    return t?.orderCount ? t.grandTotal / t.orderCount : 0;
+  });
+
+  constructor() {
+    if (this.canSeeSales) this.loadToday();
+  }
+
+  private loadToday(): void {
+    // A figure that fails to load stays at zero; the page is still the way into the app.
+    const quiet = { error: () => {} };
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    const end = new Date(start); end.setDate(end.getDate() + 1);
+    const from = start.toISOString(), to = end.toISOString();
+    this.reports.salesSummary(from, to).subscribe({ ...quiet, next: r => this.today.set(r) });
+    this.reports.topProducts(from, to, undefined, 1).subscribe({ ...quiet, next: r => this.best.set(r[0] ?? null) });
+    this.orders.list({ status: 0, limit: 500 }).subscribe({ ...quiet, next: r => this.openOrders.set(r) });
+  }
 
   protected greeting = computed(() => {
     const h = new Date().getHours();

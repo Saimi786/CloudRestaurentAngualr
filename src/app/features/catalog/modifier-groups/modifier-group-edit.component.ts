@@ -2,8 +2,10 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormArray, FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ModifierGroupsApi } from '../../../core/api/modifier-groups.api';
+import { ProductsApi } from '../../../core/api/products.api';
+import { UnitsApi } from '../../../core/api/units.api';
 import { applyServerErrors, userMessage } from '../../../core/errors/problem-details.helper';
-import { ModifierInput } from '../../../core/models';
+import { ModifierInput, ProductDto, UnitDto } from '../../../core/models';
 import { NotificationService } from '../../../core/notifications/notification.service';
 
 @Component({
@@ -17,6 +19,8 @@ import { NotificationService } from '../../../core/notifications/notification.se
         <p class="muted">
           A group bundles related options. Pick selection rules: <em>required</em> means the customer
           must pick at least the minimum; <em>maxSelect</em> = 1 is single-select, ≥2 is multi-select.
+          <em>Uses from stock</em> takes that much off the item each time it is sold; enter a minus
+          (−30) for an option like “no cheese”.
         </p>
       </div>
       <a class="btn" routerLink="/catalog/modifier-groups">← Back</a>
@@ -86,6 +90,26 @@ import { NotificationService } from '../../../core/notifications/notification.se
                 <span>Default</span>
               </label>
             </div>
+            <div class="field">
+              <label>Uses from stock</label>
+              <select formControlName="ingredientProductId" (change)="onIngredient(i)">
+                <option value="">Nothing</option>
+                @for (p of stockItems(); track p.id) { <option [value]="p.id" [hidden]="!p.isActive && p.id !== row.value.ingredientProductId">{{ p.name }}{{ p.isActive ? '' : ' (inactive)' }}</option> }
+              </select>
+            </div>
+            @if (row.value.ingredientProductId) {
+              <div class="field">
+                <label>Quantity</label>
+                <input type="number" step="any" formControlName="ingredientQuantity"
+                       title="How much each one uses. Use a minus for 'without' options." />
+              </div>
+              <div class="field">
+                <label>Unit</label>
+                <select formControlName="ingredientUnitId">
+                  @for (u of unitsFor(row.value.ingredientProductId); track u.id) { <option [value]="u.id">{{ u.code }}</option> }
+                </select>
+              </div>
+            }
             <button type="button" class="btn btn-sm btn-danger modifier-remove" (click)="removeRow(i)">
               Remove
             </button>
@@ -117,6 +141,8 @@ import { NotificationService } from '../../../core/notifications/notification.se
 export class ModifierGroupEditComponent {
   private readonly fb = inject(FormBuilder);
   private readonly api = inject(ModifierGroupsApi);
+  private readonly productsApi = inject(ProductsApi);
+  private readonly unitsApi = inject(UnitsApi);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly notify = inject(NotificationService);
@@ -124,6 +150,8 @@ export class ModifierGroupEditComponent {
   protected readonly id = signal<string | null>(null);
   protected readonly isEdit = computed(() => this.id() !== null);
   protected readonly saving = signal(false);
+  protected readonly stockItems = signal<ProductDto[]>([]);
+  protected readonly units = signal<UnitDto[]>([]);
 
   protected readonly form = this.fb.nonNullable.group({
     name: ['', [Validators.required, Validators.maxLength(150)]],
@@ -141,6 +169,9 @@ export class ModifierGroupEditComponent {
   }
 
   constructor() {
+    this.productsApi.list({ includeInactive: true }).subscribe(list => this.stockItems.set(
+      list.filter(p => p.isStockTracked).sort((a, b) => a.name.localeCompare(b.name))));
+    this.unitsApi.list().subscribe(list => this.units.set(list));
     const routeId = this.route.snapshot.paramMap.get('id');
     if (routeId && routeId !== 'new') {
       this.id.set(routeId);
@@ -155,12 +186,25 @@ export class ModifierGroupEditComponent {
         for (const m of g.modifiers) {
           this.modifiersArray.push(this.makeRow(
             m.name, m.priceAdjustmentAmount, m.priceAdjustmentCurrency,
-            m.displayOrder, m.isDefault));
+            m.displayOrder, m.isDefault,
+            m.ingredientProductId, m.ingredientQuantity, m.ingredientUnitId));
         }
       });
     } else {
       this.modifiersArray.push(this.makeRow('', 0, 'PKR', 0, false));
     }
+  }
+
+  /** Units an item can be measured in: anything in the same group as its own. */
+  unitsFor(productId: string): UnitDto[] {
+    const own = this.units().find(u => u.id === this.stockItems().find(p => p.id === productId)?.unitId);
+    return own ? this.units().filter(u => u.groupId === own.groupId) : [];
+  }
+
+  onIngredient(index: number): void {
+    const row = this.modifierRows[index];
+    const item = this.stockItems().find(p => p.id === row.value.ingredientProductId);
+    row.patchValue({ ingredientUnitId: item?.unitId ?? '' });
   }
 
   addRow(): void {
@@ -217,7 +261,10 @@ export class ModifierGroupEditComponent {
         priceAdjustmentAmount: Number(f.priceAdjustmentAmount),
         priceAdjustmentCurrency: (f.priceAdjustmentCurrency || 'PKR').toUpperCase(),
         displayOrder: Number(f.displayOrder),
-        isDefault: !!f.isDefault
+        isDefault: !!f.isDefault,
+        ingredientProductId: f.ingredientProductId || null,
+        ingredientQuantity: f.ingredientProductId ? Number(f.ingredientQuantity) : null,
+        ingredientUnitId: f.ingredientProductId ? f.ingredientUnitId || null : null
       };
     });
 
@@ -250,13 +297,17 @@ export class ModifierGroupEditComponent {
     });
   }
 
-  private makeRow(name: string, amount: number, currency: string, order: number, isDefault: boolean): FormGroup {
+  private makeRow(name: string, amount: number, currency: string, order: number, isDefault: boolean,
+                  ingredientId?: string | null, ingredientQty?: number | null, ingredientUnit?: string | null): FormGroup {
     return this.fb.nonNullable.group({
       name: [name, [Validators.required, Validators.maxLength(150)]],
       priceAdjustmentAmount: [amount, [Validators.required]],
       priceAdjustmentCurrency: [currency, [Validators.required, Validators.pattern(/^[A-Z]{3}$/)]],
       displayOrder: [order, [Validators.required, Validators.min(0)]],
-      isDefault: [isDefault]
+      isDefault: [isDefault],
+      ingredientProductId: [ingredientId ?? ''],
+      ingredientQuantity: [ingredientQty ?? 0],
+      ingredientUnitId: [ingredientUnit ?? '']
     });
   }
 }

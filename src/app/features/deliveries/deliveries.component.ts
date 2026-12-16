@@ -43,6 +43,7 @@ import { NotificationService } from '../../core/notifications/notification.servi
       <span class="pill s0">{{ count(0) }} waiting</span>
       <span class="pill s1">{{ count(1) }} assigned</span>
       <span class="pill s2">{{ count(2) }} out</span>
+      @if (awaitingCash() > 0) { <span class="pill s0">{{ awaitingCash() | number:'1.2-2' }} to collect from riders</span> }
     </div>
 
     <div class="panel">
@@ -66,7 +67,7 @@ import { NotificationService } from '../../core/notifications/notification.servi
             </td></tr>
           } @else {
             @for (d of rows(); track d.id) {
-              <tr [class.dim]="d.status >= 3">
+              <tr [class.dim]="d.status >= 3 && d.orderStatus !== 0">
                 <td>
                   <div class="mono">{{ d.orderNumber ?? '—' }}</div>
                   <div class="muted small">{{ d.orderedAt | date:'shortTime' }} · {{ d.orderStatusName }}</div>
@@ -104,6 +105,12 @@ import { NotificationService } from '../../core/notifications/notification.servi
                   }
                   @if (d.status === 1 || d.status === 2) {
                     <button type="button" class="btn" [disabled]="busyId() === d.id" (click)="fail(d)">Failed</button>
+                  }
+                  @if (dispatcher && d.status === 3 && d.orderStatus === 0) {
+                    <button type="button" class="btn primary" [disabled]="busyId() === d.id" (click)="act(d, 'settle')"
+                            title="The rider has handed in the money: record it as cash and close the sale">
+                      {{ d.amountToCollect > 0 ? 'Cash received' : 'Close sale' }}
+                    </button>
                   }
                   @if (dispatcher && d.status === 4) {
                     <button type="button" class="btn" [disabled]="busyId() === d.id" (click)="act(d, 'retry')">Try again</button>
@@ -167,6 +174,10 @@ export class DeliveriesComponent implements OnDestroy {
     return c;
   });
 
+  /** Delivered, but the sale is still open: the rider has the money. */
+  protected readonly awaitingCash = computed(() => this.rows()
+    .filter(d => d.status === 3 && d.orderStatus === 0).reduce((s, d) => s + d.amountToCollect, 0));
+
   protected branchId = this.location.currentId() ?? '';
   protected showAll = false;
   // A board nobody refreshes is a board that lies; half a minute is fresh enough.
@@ -215,7 +226,7 @@ export class DeliveriesComponent implements OnDestroy {
     this.run(d, this.api.assign(d.id, riderId || null), () => { select.value = d.riderId ?? ''; });
   }
 
-  protected act(d: DeliveryDto, action: 'pickUp' | 'delivered' | 'retry'): void {
+  protected act(d: DeliveryDto, action: 'pickUp' | 'delivered' | 'retry' | 'settle'): void {
     this.run(d, this.api[action](d.id));
   }
 

@@ -949,6 +949,8 @@ export interface OpenOrderRequest {
   customerId: string | null;
   type: OrderType;
   notes: string | null;
+  /** Allow a second open ticket on a table that already has one. */
+  shareTable?: boolean;
 }
 
 export interface AddOrderLineRequest {
@@ -1075,6 +1077,7 @@ export interface CashRegisterShiftDto {
   movements: CashRegisterShiftMovementDto[];
   /** The shift's cash sales split by dine-in / takeaway / delivery. */
   salesByOrderType: ShiftOrderTypeRow[] | null;
+  nonCashTakings?: { method: number; methodName: string; paymentCount: number; taken: number; refunded: number }[] | null;
 }
 
 export interface ShiftOrderTypeRow {
@@ -1491,6 +1494,10 @@ export interface ModifierDto {
   priceAdjustmentCurrency: string;
   displayOrder: number;
   isDefault: boolean;
+  /** Stock this choice uses up, if any; negative leaves something out of the recipe. */
+  ingredientProductId?: string | null;
+  ingredientQuantity?: number | null;
+  ingredientUnitId?: string | null;
 }
 
 export interface ModifierGroupDto {
@@ -1519,6 +1526,10 @@ export interface ModifierInput {
   priceAdjustmentCurrency: string;
   displayOrder: number;
   isDefault: boolean;
+  /** Stock this choice uses up, if any; negative leaves something out of the recipe. */
+  ingredientProductId?: string | null;
+  ingredientQuantity?: number | null;
+  ingredientUnitId?: string | null;
 }
 
 export interface CreateModifierGroupRequest {
@@ -1698,6 +1709,8 @@ export interface SupplierPayableDto {
   billsOutstanding: number;
   totalPayable: number;
   bills: PayableBillDto[];
+  /** Paid or returned to them and not yet set against a bill. */
+  credit?: number;
 }
 
 export interface SupplierBalanceRowDto {
@@ -2187,4 +2200,26 @@ export interface OnlineOrderRequestDto {
   createdAt: string;
   decidedAt: string | null;
   lines: { productId: string; productName: string; quantity: number; unitPrice: number; notes: string | null }[];
+}
+
+export interface SupplierStatementRowDto {
+  date: string | null;
+  reference: string;
+  kind: 'Opening' | 'Bill' | 'Payment' | 'Return';
+  detail: string | null;
+  /** Increases what we owe. */
+  charge: number;
+  /** Reduces it. */
+  paid: number;
+  balance: number;
+}
+
+export interface SupplierStatementDto {
+  supplierId: string;
+  currency: string;
+  totalBilled: number;
+  totalPaid: number;
+  totalReturned: number;
+  balance: number;
+  rows: SupplierStatementRowDto[];
 }

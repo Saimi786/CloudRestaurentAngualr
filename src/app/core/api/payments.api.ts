@@ -9,7 +9,8 @@ import {
   RecordCustomerReceiptRequest,
   RecordSupplierPaymentRequest,
   SupplierBalanceRowDto,
-  SupplierPayableDto
+  SupplierPayableDto,
+  SupplierStatementDto
 } from '../models';
 
 /**
@@ -30,6 +31,10 @@ export class PaymentsApi {
 
   supplierPayable(supplierId: string): Observable<SupplierPayableDto> {
     return this.http.get<SupplierPayableDto>(`${this.supplierBase}/payable/${supplierId}`);
+  }
+
+  supplierStatement(supplierId: string): Observable<SupplierStatementDto> {
+    return this.http.get<SupplierStatementDto>(`${this.supplierBase}/statement/${supplierId}`);
   }
 
   supplierHistory(contactId?: string): Observable<ContactPaymentDto[]> {

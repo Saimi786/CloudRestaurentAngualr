@@ -154,6 +154,10 @@ function startOfDay(d: Date): Date { return new Date(d.getFullYear(), d.getMonth
                 <tr><td colspan="2" class="muted">No revenue in this period.</td></tr>
               }
               <tr class="row-total"><td>Total revenue</td><td class="amt mono"><strong>{{ p.totalRevenue | number:'1.2-2' }}</strong></td></tr>
+              @if (p.costOfGoodsSold) {
+                <tr><td>Less cost of goods sold</td><td class="amt mono">−{{ p.costOfGoodsSold | number:'1.2-2' }}</td></tr>
+                <tr class="row-total"><td>Gross profit</td><td class="amt mono"><strong>{{ p.grossProfit | number:'1.2-2' }}</strong></td></tr>
+              }
               <tr class="section"><td colspan="2"><strong>Expense</strong></td></tr>
               @for (e of p.expenseAccounts; track e.code) {
                 <tr><td>{{ e.code }} — {{ e.name }}</td><td class="amt mono">{{ e.amount | number:'1.2-2' }}</td></tr>

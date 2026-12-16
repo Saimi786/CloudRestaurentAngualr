@@ -129,6 +129,30 @@ import { NotificationService } from '../../core/notifications/notification.servi
         </div>
       }
 
+      @if (s.nonCashTakings?.length) {
+        <div class="panel">
+          <h3>Card, bank and wallet takings</h3>
+          <p class="muted">Not in the drawer. Check these against the card machine or app.</p>
+          <table class="data-table">
+            <thead>
+              <tr><th>Method</th><th style="text-align:right;">Payments</th><th style="text-align:right;">Taken</th>
+                  <th style="text-align:right;">Refunded</th><th style="text-align:right;">Net</th></tr>
+            </thead>
+            <tbody>
+              @for (r of s.nonCashTakings; track r.method) {
+                <tr>
+                  <td>{{ r.methodName === 'BankTransfer' ? 'Bank transfer' : r.methodName }}</td>
+                  <td style="text-align:right;">{{ r.paymentCount }}</td>
+                  <td style="text-align:right;">{{ r.taken | number:'1.2-2' }}</td>
+                  <td style="text-align:right;">{{ r.refunded | number:'1.2-2' }}</td>
+                  <td style="text-align:right;">{{ r.taken - r.refunded | number:'1.2-2' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+
       <div class="panel">
         <h3>Movements</h3>
         <table class="data-table">
