@@ -183,6 +183,10 @@ function startOfDay(d: Date): Date { return new Date(d.getFullYear(), d.getMonth
               <tr><td>Orders</td><td class="amt">{{ t.orderCount }}</td></tr>
               <tr><td>Taxable sales</td><td class="amt mono">{{ t.totalTaxableSales | number:'1.2-2' }}</td></tr>
               <tr class="row-total"><td>Tax collected</td><td class="amt mono"><strong>{{ t.totalTaxCollected | number:'1.2-2' }}</strong></td></tr>
+              @if (t.refundedTax) {
+                <tr><td>Less tax on refunds</td><td class="amt mono">−{{ t.refundedTax | number:'1.2-2' }}</td></tr>
+                <tr class="row-total"><td>Tax to pay</td><td class="amt mono"><strong>{{ t.netTax | number:'1.2-2' }}</strong></td></tr>
+              }
             </tbody>
           </table>
           <h3 style="margin-top:1rem;">By rate</h3>

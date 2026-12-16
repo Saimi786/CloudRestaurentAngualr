@@ -22,6 +22,8 @@ export interface TaxSummaryDto {
   orderCount: number;
   totalTaxableSales: number;
   totalTaxCollected: number;
+  refundedTax?: number;
+  netTax?: number;
   byRate: TaxRateRow[];
 }
 

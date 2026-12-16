@@ -4,6 +4,7 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { CustomerGroupsApi } from '../../core/api/customer-groups.api';
 import { CustomersApi } from '../../core/api/customers.api';
+import { AuthService } from '../../core/auth/auth.service';
 import { PaymentsApi } from '../../core/api/payments.api';
 import { applyServerErrors, userMessage } from '../../core/errors/problem-details.helper';
 import {
@@ -99,8 +100,9 @@ import { NotificationService } from '../../core/notifications/notification.servi
       <h3 class="form-section">Financial</h3>
       <div class="form-row">
         <div class="field">
-          <label>Opening Balance {{ isEdit() ? '(read-only)' : '' }}</label>
+          <label>Opening Balance</label>
           <input type="number" step="0.01" min="0" formControlName="openingBalanceAmount" />
+          @if (isEdit() && !canCorrectOpening) { <small class="muted">Only a manager can correct this.</small> }
         </div>
         <div class="field">
           <label>Currency</label>
@@ -216,6 +218,7 @@ import { NotificationService } from '../../core/notifications/notification.servi
 export class CustomerEditComponent {
   private readonly fb = inject(FormBuilder);
   private readonly api = inject(CustomersApi);
+  private readonly auth = inject(AuthService);
   private readonly groupsApi = inject(CustomerGroupsApi);
   private readonly route = inject(ActivatedRoute);
 
@@ -237,6 +240,9 @@ export class CustomerEditComponent {
   protected readonly loyaltySaving = signal(false);
   protected readonly customer = signal<CustomerDto | null>(null);
   protected readonly customerGroups = signal<CustomerGroupDto[]>([]);
+  protected readonly canCorrectOpening = ['SuperAdmin', 'TenantAdmin', 'BranchManager']
+    .some(r => this.auth.hasRole(r));
+
   /** Opening balance plus credit sales less receipts; null for a pure supplier. */
   protected readonly owes = signal<number | null>(null);
 
@@ -332,8 +338,8 @@ export class CustomerEditComponent {
             postalCode: c.shippingAddress.postalCode ?? ''
           }
         });
-        // Opening balance is set once at creation; lock on edit.
-        this.form.controls.openingBalanceAmount.disable();
+        // A mistyped opening balance can be corrected, by someone trusted with the accounts.
+        if (!this.canCorrectOpening) this.form.controls.openingBalanceAmount.disable();
         this.form.controls.openingBalanceCurrency.disable();
       });
     }
@@ -398,7 +404,7 @@ export class CustomerEditComponent {
       type: t,
       supplierBusinessName: raw.supplierBusinessName?.trim() || null,
       taxNumber: raw.taxNumber?.trim() || null,
-      openingBalanceAmount: this.isEdit() ? undefined : Number(raw.openingBalanceAmount || 0),
+      openingBalanceAmount: this.isEdit() && !this.canCorrectOpening ? undefined : Number(raw.openingBalanceAmount || 0),
       openingBalanceCurrency: this.isEdit() ? undefined : baseCcy,
       creditLimitAmount: raw.creditLimitAmount != null ? Number(raw.creditLimitAmount) : null,
       creditLimitCurrency: raw.creditLimitAmount != null
